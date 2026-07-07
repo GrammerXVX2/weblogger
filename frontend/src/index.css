@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", system-ui, sans-serif;
+  color: #e7e9ee;
+  background:
+    radial-gradient(1100px 700px at 8% -12%, rgba(124, 92, 255, 0.16), transparent 60%),
+    radial-gradient(900px 700px at 100% -6%, rgba(34, 211, 238, 0.11), transparent 55%),
+    radial-gradient(700px 500px at 50% 120%, rgba(124, 92, 255, 0.08), transparent 60%),
+    #07080c;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+
+/* premium scrollbars */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.18);
+  background-clip: padding-box;
+}
+
+@layer components {
+  .glass {
+    @apply rounded-2xl border border-white/[0.07] bg-white/[0.025] shadow-card backdrop-blur-xl;
+  }
+  .glass-soft {
+    @apply rounded-xl border border-white/[0.06] bg-white/[0.02];
+  }
+}
+
+/* range slider */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  outline: none;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #7c5cff, #22d3ee);
+  box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.18);
+  cursor: pointer;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #7c5cff, #22d3ee);
+  cursor: pointer;
+}
+
+/* json syntax highlight */
+.j-key {
+  color: #7ee0ff;
+}
+.j-str {
+  color: #9be59b;
+}
+.j-num {
+  color: #ffcf8b;
+}
+.j-bool {
+  color: #c79bff;
+}
+.j-null {
+  color: #ff9b9b;
+}
+.j-punct {
+  color: #5d6675;
+}
+
+.text-balance {
+  text-wrap: balance;
+}

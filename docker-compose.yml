@@ -1,0 +1,34 @@
+services:
+  weblogger:
+    build:
+      context: .
+    container_name: weblogger
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    ports:
+      # host:container — point your LLM clients at http://<host>:11430
+      - "11434:9180"
+    # Lets the container reach an upstream running on the Docker host
+    # (e.g. UPSTREAM_BASE_URL=http://host.docker.internal:11434).
+    extra_hosts:
+      - "127.0.0.1:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:9180'+os.environ.get('DASHBOARD_PATH','/logger')+'/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 8s
+
+# ── Reaching the liteProxy when it ALSO runs in Docker ───────────────────────
+# Easiest option: run both on the same external network and set
+# UPSTREAM_BASE_URL=http://lite-proxy:11434 in .env.
+#
+# 1) docker network create llm-net
+# 2) attach lite-proxy's compose service to it (networks: [llm-net])
+# 3) uncomment below:
+#
+# networks:
+#   default:
+#     name: llm-net
+#     external: true
