@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { ArrowUp, Inbox } from "lucide-react";
 import { useStore } from "../store";
 import { matchesEntry } from "../lib/format";
+import { groupTurns, turnCalls } from "../lib/turns";
 import { RequestRow } from "./RequestRow";
 
 export function RequestFeed() {
@@ -17,8 +18,10 @@ export function RequestFeed() {
   const select = useStore((s) => s.select);
   const flushPending = useStore((s) => s.flushPending);
 
+  // Фильтруем по записям, а группируем после: иначе ход исчезал бы целиком
+  // из-за того, что один его шаг не подошёл под фильтр.
   const list = useMemo(
-    () => entries.filter((e) => matchesEntry(e, filter, query)),
+    () => groupTurns(entries.filter((e) => matchesEntry(e, filter, query))),
     [entries, filter, query],
   );
 
@@ -57,12 +60,15 @@ export function RequestFeed() {
           <Virtuoso
             data={list}
             className="h-full"
-            itemContent={(_i, e) => (
+            itemContent={(_i, t) => (
               <RequestRow
-                e={e}
-                selected={selectedId === e.id}
-                recent={recent.has(e.id)}
-                onClick={() => select(e.id)}
+                e={t.lead}
+                calls={turnCalls(t)}
+                promptTokens={t.promptTokens || undefined}
+                evalTokens={t.evalTokens || undefined}
+                selected={selectedId === t.lead.id}
+                recent={recent.has(t.lead.id)}
+                onClick={() => select(t.lead.id)}
               />
             )}
           />

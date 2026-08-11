@@ -8,11 +8,22 @@ interface Props {
   selected: boolean;
   recent: boolean;
   onClick: () => void;
+  /** Сколько обращений к модели стоил ход (реплика + шаги цикла). */
+  calls?: number;
+  /** Суммарные токены хода, а не одного обращения. */
+  promptTokens?: number;
+  evalTokens?: number;
 }
 
-function RowInner({ e, selected, recent, onClick }: Props) {
+function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalTokens }: Props) {
   const sc = statusColor(e.status);
-  const tok = e.metrics?.eval_tokens != null ? `${e.metrics.eval_tokens} tok` : "";
+  const inTok = promptTokens ?? e.metrics?.prompt_tokens;
+  const outTok = evalTokens ?? e.metrics?.eval_tokens;
+  // Вход и выход раздельно: суммарная цифра ничего не говорит о том, что
+  // именно раздувает расход — контекст или ответ.
+  const tok = inTok != null || outTok != null ? `${inTok ?? "—"} → ${outTok ?? "—"} tok` : "";
+  // Реплика человека вместо пути: путь у всех запросов ZCode одинаковый.
+  const title = e.user_prompt?.trim() || e.path;
 
   return (
     <div
@@ -28,7 +39,15 @@ function RowInner({ e, selected, recent, onClick }: Props) {
       </span>
 
       <div className="min-w-0">
-        <div className="truncate font-mono text-[13px] text-white/90">{e.path}</div>
+        <div
+          className={clsx(
+            "truncate text-[13px]",
+            e.user_prompt ? "text-white/90" : "font-mono text-white/70",
+          )}
+          title={title}
+        >
+          {title}
+        </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-white/35">
           <span className="font-mono text-white/55">{e.client_ip}</span>
           {e.model && (
@@ -41,6 +60,15 @@ function RowInner({ e, selected, recent, onClick }: Props) {
               stream
             </span>
           )}
+          {calls > 1 && (
+            <span
+              className="rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/70"
+              title="Обращений к модели в этом ходе, включая цикл инструментов"
+            >
+              ×{calls}
+            </span>
+          )}
+          {e.user_prompt && <span className="font-mono text-white/25">{e.path}</span>}
           <span>{fmtTime(e.ts)}</span>
           {tok && <span>· {tok}</span>}
         </div>

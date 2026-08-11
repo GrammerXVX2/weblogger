@@ -6,6 +6,10 @@ export interface Metrics {
   done_reason?: string;
   streamed?: boolean;
   assembled_text?: string;
+  /** Событий SSE в потоке — видно, что поток действительно разобран. */
+  stream_events?: number;
+  /** Объём размышлений модели: в ответ не входит, но объясняет расход. */
+  thinking_chars?: number;
 }
 
 export interface LogEntry {
@@ -33,6 +37,35 @@ export interface LogEntry {
   stream?: boolean;
   metrics?: Metrics;
   error?: string;
+
+  /** Реплика человека, вынутая из тела до обрезки — без системного промпта,
+   *  определений инструментов и истории, которые шлёт ZCode. */
+  user_prompt?: string;
+  /** Сессия ZCode (metadata.user_id.session_id) либо заголовок. */
+  session_id?: string;
+  /** Явный идентификатор хода, если клиент его прислал. */
+  turn_id?: string;
+  /** Запрос — продолжение цикла инструментов, а не новая реплика человека. */
+  is_tool_step?: boolean;
+  /** Ключ хода: у всех шагов одного цикла он общий. */
+  turn_key?: string;
+  /** Этим запросом ход начался. */
+  turn_started?: boolean;
+  messages_count?: number;
+  tools_count?: number;
+  tool_results_count?: number;
+  system_chars?: number;
+}
+
+/** Ход человека: первая запись плюс шаги цикла инструментов. */
+export interface Turn {
+  key: string;
+  lead: LogEntry;
+  steps: LogEntry[];
+  promptTokens: number;
+  evalTokens: number;
+  durationMs: number;
+  errors: number;
 }
 
 export interface Stats {

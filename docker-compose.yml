@@ -8,11 +8,11 @@ services:
       - ./.env
     ports:
       # host:container — point your LLM clients at http://<host>:11430
-      - "11434:9180"
+      - "11430:9180"
     # Lets the container reach an upstream running on the Docker host
     # (e.g. UPSTREAM_BASE_URL=http://host.docker.internal:11434).
     extra_hosts:
-      - "127.0.0.1:host-gateway"
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,os; urllib.request.urlopen('http://127.0.0.1:9180'+os.environ.get('DASHBOARD_PATH','/logger')+'/healthz', timeout=3)"]
       interval: 15s

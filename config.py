@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     # ─── Upstream ────────────────────────────────────────────────────────────
     # Where the liteProxy (or any HTTP API) actually lives. Every request that
     # is not part of the dashboard is forwarded here verbatim.
-    upstream_base_url: str = Field(default="http://127.0.0.1:11434")
+    upstream_base_url: str = Field(default="http://host.docker.internal:11434")
 
     # Timeout for a single upstream request, in seconds. Long generations need
     # a generous value — streaming responses are not bounded by this per-chunk.

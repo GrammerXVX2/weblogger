@@ -14,9 +14,14 @@ import httpx
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from capture import StreamAccumulator, TurnTracker, parse_request
 from config import settings
 from logbus import bus
 from metrics import extract_metrics
+
+# Номера ходов живут между запросами: цикл инструментов одного хода приходит
+# несколькими запросами подряд и должен получить общий ключ.
+_turns = TurnTracker()
 
 # Headers that must not be copied verbatim between hops.
 _HOP_BY_HOP = {
@@ -130,6 +135,20 @@ async def forward(request: Request) -> Any:
     # Try to surface the requested model even before the response arrives.
     base_entry["model"] = _peek_model(base_entry.get("request_body", ""))
 
+    # Разбираем ПОЛНОЕ тело, а не обрезанное для показа: у ZCode запрос
+    # доходит до 166 КБ, и реплика человека вместе с metadata.session_id
+    # оказывается за границей 64 КБ — из сохранённого куска их не достать.
+    info = parse_request(req_body, request.headers)
+    for field in (
+        "user_prompt", "session_id", "turn_id", "is_tool_step",
+        "messages_count", "tools_count", "tool_results_count", "system_chars",
+    ):
+        if field in info:
+            base_entry[field] = info[field]
+    turn_key, turn_started = _turns.assign(info, effective_ip)
+    base_entry["turn_key"] = turn_key
+    base_entry["turn_started"] = turn_started
+
     start = time.perf_counter()
     try:
         upstream_req = get_client().build_request(method, target, headers=fwd_headers, content=req_body)
@@ -159,10 +178,19 @@ async def forward(request: Request) -> Any:
     content_encoding = upstream.headers.get("content-encoding", "")
     response_ct = upstream.headers.get("content-type", "")
     captured = bytearray()
+    is_stream = "ndjson" in response_ct.lower() or "event-stream" in response_ct.lower()
+    # Поток разбирается на лету: токены приходят последним событием, а показ
+    # обрезан на max_body_kb — из усечённого буфера метрики не достать вовсе.
+    acc = StreamAccumulator() if is_stream else None
+    total_bytes = 0
 
     async def streamer():
+        nonlocal total_bytes
         try:
             async for chunk in upstream.aiter_raw():
+                total_bytes += len(chunk)
+                if acc is not None:
+                    acc.feed(chunk)
                 if len(captured) < cap:
                     captured.extend(chunk[: cap - len(captured)])
                 yield chunk
@@ -172,17 +200,23 @@ async def forward(request: Request) -> Any:
             body_text = (
                 _decode(bytes(captured), content_encoding) if settings.capture_response_body else ""
             )
-            metrics = extract_metrics(response_ct, body_text)
+            if acc is not None:
+                acc.close()
+                metrics = acc.metrics(duration_ms)
+            else:
+                metrics = extract_metrics(response_ct, body_text)
             entry: dict[str, Any] = {
                 **base_entry,
                 "status": upstream.status_code,
                 "duration_ms": duration_ms,
                 "ttfb_ms": ttfb_ms,
                 "response_content_type": response_ct,
-                "response_bytes": len(captured),
-                "response_truncated": len(captured) >= cap,
+                # Показываем реальный объём ответа, а не размер сохранённого
+                # куска: у длинного стрима это разные числа на порядок.
+                "response_bytes": total_bytes or len(captured),
+                "response_truncated": total_bytes > len(captured),
                 "metrics": metrics,
-                "stream": "ndjson" in response_ct.lower() or "event-stream" in response_ct.lower(),
+                "stream": is_stream,
             }
             if settings.capture_response_body:
                 entry["response_body"] = body_text
