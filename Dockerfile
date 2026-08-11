@@ -20,7 +20,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Backend source
-COPY app.py capture.py config.py logbus.py metrics.py proxy.py ./
+COPY app.py capture.py config.py identity.py logbus.py metrics.py proxy.py ./
 # Built dashboard from stage 1
 COPY --from=web /web ./web
 
