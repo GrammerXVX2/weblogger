@@ -20,7 +20,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Backend source
-COPY app.py capture.py config.py identity.py logbus.py metrics.py proxy.py ./
+# Все модули разом: поимённый список трижды приводил к падению контейнера —
+# новый файл в него не попадал, образ собирался, а импорт рушился.
+COPY *.py ./
 # Built dashboard from stage 1
 COPY --from=web /web ./web
 
