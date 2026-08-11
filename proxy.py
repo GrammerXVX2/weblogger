@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from capture import StreamAccumulator, TurnTracker, parse_request
 from config import settings
+from identity import registry
 from logbus import bus
 from metrics import extract_metrics
 
@@ -57,10 +58,18 @@ def get_client() -> httpx.AsyncClient:
 
 async def startup() -> None:
     get_client()
+    registry.configure(
+        admin_url=settings.identity_admin_url,
+        admin_token=settings.identity_admin_token,
+        overrides_file=settings.identity_overrides_file,
+        refresh_seconds=settings.identity_refresh_seconds,
+    )
+    await registry.start()
 
 
 async def shutdown() -> None:
     global _client
+    await registry.stop()
     if _client is not None:
         await _client.aclose()
         _client = None
@@ -108,6 +117,10 @@ def _decode(buf: bytes, content_encoding: str) -> str:
 
 async def forward(request: Request) -> Any:
     cap = settings.max_body_bytes
+    # Запрос режется отдельным лимитом: у агентов тело доходит до сотен
+    # килобайт, и общая для ответа граница прятала именно то, ради чего
+    # в лог и смотрят.
+    req_cap = settings.max_request_body_bytes
     method = request.method
     target = f"{settings.upstream_base_url}{request.url.path}"
     if request.url.query:
@@ -128,10 +141,13 @@ async def forward(request: Request) -> Any:
         "user_agent": request.headers.get("user-agent", ""),
         "request_content_type": request.headers.get("content-type", ""),
         "request_bytes": len(req_body),
-        "request_truncated": len(req_body) > cap,
+        "request_truncated": len(req_body) > req_cap,
     }
     if settings.capture_request_body:
-        base_entry["request_body"] = _decode(req_body[:cap], "")
+        base_entry["request_body"] = _decode(req_body[:req_cap], "")
+
+    # Кто прислал: имя владельца ключа, либо выученная привязка адреса.
+    base_entry.update(registry.resolve(request.headers, effective_ip))
     # Try to surface the requested model even before the response arrives.
     base_entry["model"] = _peek_model(base_entry.get("request_body", ""))
 

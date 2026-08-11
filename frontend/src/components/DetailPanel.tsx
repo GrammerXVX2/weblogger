@@ -1,18 +1,35 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { MousePointerClick, Copy, Check, AlertTriangle } from "lucide-react";
+import { MousePointerClick, Copy, Check, Download, AlertTriangle } from "lucide-react";
 import { useStore } from "../store";
 import type { LogEntry } from "../types";
 import { fmtBytes, fmtDur, fmtTime, methodColor, statusColor } from "../lib/format";
 import { JsonView } from "./JsonView";
 
-type Tab = "overview" | "request" | "response" | "metrics";
+type Tab = "overview" | "request" | "response" | "metrics" | "steps";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Обзор" },
   { key: "request", label: "Запрос" },
   { key: "response", label: "Ответ" },
   { key: "metrics", label: "Метрики" },
 ];
+
+/** Что выгружать/копировать на текущей вкладке. */
+function payloadFor(e: LogEntry, tab: Tab, onlyPrompt: boolean): { text: string; name: string } {
+  const stamp = new Date((e.ts ?? 0) * 1000).toISOString().replace(/[:.]/g, "-");
+  if (tab === "request") {
+    const text = onlyPrompt ? e.user_prompt ?? "" : e.request_body ?? "";
+    return { text, name: `request-${e.id}-${stamp}.json` };
+  }
+  if (tab === "response") {
+    return { text: e.response_body ?? "", name: `response-${e.id}-${stamp}.json` };
+  }
+  if (tab === "metrics") {
+    return { text: JSON.stringify(e.metrics ?? {}, null, 2), name: `metrics-${e.id}.json` };
+  }
+  // Обзор и список: вся запись целиком — по ней восстанавливается контекст.
+  return { text: JSON.stringify(e, null, 2), name: `entry-${e.id}-${stamp}.json` };
+}
 
 function KV({ k, v }: { k: string; v?: string | number | null }) {
   return (
@@ -37,16 +54,39 @@ function MCard({ k, v, u }: { k: string; v?: number | string | null; u?: string 
   );
 }
 
+const BTN =
+  "flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-ink-950/60 px-2.5 py-1.5 " +
+  "text-[11px] font-semibold text-white/55 transition hover:text-white disabled:opacity-35 " +
+  "disabled:hover:text-white/55";
+
 function CopyBtn({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <button
-      onClick={() => {
-        navigator.clipboard?.writeText(text);
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
+      disabled={!text}
+      onClick={async () => {
+        // clipboard доступен только на https и localhost; на http-адресе
+        // сервиса его нет, поэтому нужен запасной путь через textarea.
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          setDone(true);
+          setTimeout(() => setDone(false), 1200);
+        } catch {
+          /* молча: копирование — удобство, не повод ронять панель */
+        }
       }}
-      className="ml-auto flex items-center gap-1.5 rounded-lg border border-white/[0.06] bg-ink-950/60 px-2.5 py-1.5 text-[11px] font-semibold text-white/55 transition hover:text-white"
+      className={BTN}
     >
       {done ? <Check size={12} className="text-ok" /> : <Copy size={12} />}
       {done ? "Скопировано" : "Копировать"}
@@ -54,13 +94,122 @@ function CopyBtn({ text }: { text: string }) {
   );
 }
 
-function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
+function DownloadBtn({ text, name }: { text: string; name: string }) {
+  return (
+    <button
+      disabled={!text}
+      onClick={() => {
+        const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        // Отпускаем ссылку не сразу: Firefox не успевает начать скачивание.
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }}
+      className={BTN}
+    >
+      <Download size={12} /> Скачать JSON
+    </button>
+  );
+}
+
+/** Кнопки действий текущей вкладки. */
+function TabActions({ e, tab, onlyPrompt }: { e: LogEntry; tab: Tab; onlyPrompt: boolean }) {
+  const { text, name } = payloadFor(e, tab, onlyPrompt);
+  return (
+    <div className="ml-auto flex items-center gap-1.5">
+      <CopyBtn text={text} />
+      <DownloadBtn text={text} name={name} />
+    </div>
+  );
+}
+
+function Body({
+  e,
+  tab,
+  onlyPrompt,
+  setOnlyPrompt,
+  steps,
+  onPick,
+}: {
+  e: LogEntry;
+  tab: Tab;
+  onlyPrompt: boolean;
+  setOnlyPrompt: (v: boolean) => void;
+  steps: LogEntry[];
+  onPick: (id: number) => void;
+}) {
   const m = e.metrics ?? {};
+  if (tab === "steps") {
+    return (
+      <div className="px-4 py-4">
+        <div className="mb-2 flex items-center gap-2 text-[11px] text-white/35">
+          Обращений к модели в этом ходе: {steps.length}
+          <TabActions e={e} tab={tab} onlyPrompt={onlyPrompt} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          {steps.map((s, i) => {
+            const sm = s.metrics ?? {};
+            const active = s.id === e.id;
+            return (
+              <button
+                key={s.id}
+                onClick={() => onPick(s.id)}
+                className={
+                  "rounded-xl border px-3 py-2.5 text-left transition " +
+                  (active
+                    ? "border-accent/40 bg-accent/[0.12]"
+                    : "border-white/[0.07] bg-ink-950/50 hover:bg-white/[0.04]")
+                }
+              >
+                <div className="flex items-center gap-2 text-[11px] text-white/40">
+                  <span className="font-mono font-bold text-white/70">#{i + 1}</span>
+                  <span>{fmtTime(s.ts)}</span>
+                  <span style={{ color: statusColor(s.status) }}>{s.status ?? "—"}</span>
+                  <span>{fmtDur(s.duration_ms)}</span>
+                  <span className="ml-auto font-mono">
+                    {sm.prompt_tokens ?? "—"} → {sm.eval_tokens ?? "—"} tok
+                  </span>
+                </div>
+                <div className="mt-1 truncate text-[12px] text-white/75">
+                  {s.is_tool_step ? (
+                    <span className="text-white/45">шаг цикла инструментов</span>
+                  ) : (
+                    s.user_prompt || s.path
+                  )}
+                </div>
+                {sm.assembled_text && (
+                  <div className="mt-0.5 truncate text-[11px] text-white/35">
+                    {sm.assembled_text}
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
   if (tab === "overview") {
     return (
       <div className="px-4 py-4">
         <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-x-5 gap-y-3">
           <KV k="Время" v={fmtTime(e.ts)} />
+          <KV
+            k="Кто"
+            v={
+              e.user_name
+                ? e.identity_source === "ip"
+                  ? `${e.user_name} (по адресу)`
+                  : e.user_name
+                : null
+            }
+          />
+          <KV k="Ключ" v={e.key_id} />
           <KV k="Client IP" v={e.client_ip} />
           <KV k="Port" v={e.client_port} />
           <KV k="X-Forwarded-For" v={e.forwarded_for} />
@@ -85,14 +234,35 @@ function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
     );
   }
   if (tab === "request") {
+    const showPrompt = onlyPrompt && !!e.user_prompt;
     return (
       <div className="px-4 py-4">
-        <div className="mb-2 flex items-center gap-2 text-[11px] text-white/35">
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-white/35">
           {e.request_content_type || "body"} · {fmtBytes(e.request_bytes)}
-          <CopyBtn text={e.request_body ?? ""} />
+          {e.user_prompt && (
+            <button
+              onClick={() => setOnlyPrompt(!onlyPrompt)}
+              className={
+                "flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition " +
+                (showPrompt
+                  ? "border-accent/40 bg-accent/[0.16] text-accent-glow"
+                  : "border-white/[0.06] bg-ink-950/60 text-white/55 hover:text-white")
+              }
+              title="Показать только реплику человека, без системного промпта, инструментов и истории"
+            >
+              только запрос
+            </button>
+          )}
+          <TabActions e={e} tab={tab} onlyPrompt={showPrompt} />
         </div>
-        <JsonView text={e.request_body ?? ""} />
-        {e.request_truncated && (
+        {showPrompt ? (
+          <pre className="m-0 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-ink-950 p-4 font-mono text-[12.5px] leading-relaxed text-white/85">
+            {e.user_prompt}
+          </pre>
+        ) : (
+          <JsonView text={e.request_body ?? ""} />
+        )}
+        {!showPrompt && e.request_truncated && (
           <div className="mt-2 text-[11px] text-warn">⚠ Тело обрезано до лимита захвата</div>
         )}
       </div>
@@ -103,7 +273,7 @@ function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
       <div className="px-4 py-4">
         <div className="mb-2 flex items-center gap-2 text-[11px] text-white/35">
           {e.response_content_type || "body"} · {fmtBytes(e.response_bytes)}
-          <CopyBtn text={e.response_body ?? ""} />
+          <TabActions e={e} tab={tab} onlyPrompt={onlyPrompt} />
         </div>
         <JsonView text={e.response_body ?? ""} />
         {m.assembled_text && (
@@ -122,6 +292,9 @@ function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
   }
   return (
     <div className="px-4 py-4">
+      <div className="mb-3 flex items-center text-[11px] text-white/35">
+        <TabActions e={e} tab={tab} onlyPrompt={onlyPrompt} />
+      </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
         <MCard k="Prompt токены" v={m.prompt_tokens} />
         <MCard k="Eval токены" v={m.eval_tokens} />
@@ -130,6 +303,8 @@ function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
         <MCard k="Задержка" v={e.duration_ms} u="ms" />
         <MCard k="TTFB" v={e.ttfb_ms} u="ms" />
         <MCard k="Finish" v={m.done_reason ?? "—"} />
+        <MCard k="Событий stream" v={m.stream_events} />
+        <MCard k="Размышления" v={m.thinking_chars} u="симв." />
       </div>
     </div>
   );
@@ -138,7 +313,25 @@ function Body({ e, tab }: { e: LogEntry; tab: Tab }) {
 export function DetailPanel() {
   const id = useStore((s) => s.selectedId);
   const e = useStore((s) => (id != null ? s.byId.get(id) : undefined));
+  const entries = useStore((s) => s.entries);
+  const select = useStore((s) => s.select);
   const [tab, setTab] = useState<Tab>("overview");
+  // Полное тело по умолчанию: переключатель — для случая, когда нужна только
+  // реплика человека.
+  const [onlyPrompt, setOnlyPrompt] = useState(false);
+
+  // Все обращения к модели этого хода: у шагов цикла общий turn_key.
+  const steps = useMemo(() => {
+    if (!e?.turn_key) return e ? [e] : [];
+    return entries
+      .filter((x) => x.turn_key === e.turn_key)
+      .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
+  }, [entries, e]);
+
+  const tabs = useMemo(
+    () => (steps.length > 1 ? [...TABS, { key: "steps" as Tab, label: `Список · ${steps.length}` }] : TABS),
+    [steps.length],
+  );
 
   return (
     <section className="glass flex min-h-0 flex-col overflow-hidden">
@@ -179,7 +372,7 @@ export function DetailPanel() {
           </div>
 
           <div className="flex gap-1.5 border-b border-white/[0.07] px-4">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t.key}
                 onClick={() => setTab(t.key)}
@@ -203,7 +396,14 @@ export function DetailPanel() {
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
             >
-              <Body e={e} tab={tab} />
+              <Body
+                e={e}
+                tab={tab}
+                onlyPrompt={onlyPrompt}
+                setOnlyPrompt={setOnlyPrompt}
+                steps={steps}
+                onPick={select}
+              />
             </motion.div>
           </AnimatePresence>
         </div>

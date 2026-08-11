@@ -55,6 +55,13 @@ export interface LogEntry {
   tools_count?: number;
   tool_results_count?: number;
   system_chars?: number;
+
+  /** Имя владельца ключа (из note в lite-proxy). */
+  user_name?: string;
+  user_product?: string;
+  key_id?: string;
+  /** Как опознан: по ключу или по выученной привязке адреса. */
+  identity_source?: "key" | "ip" | "";
 }
 
 /** Ход человека: первая запись плюс шаги цикла инструментов. */

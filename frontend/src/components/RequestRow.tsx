@@ -49,7 +49,22 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
           {title}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-white/35">
-          <span className="font-mono text-white/55">{e.client_ip}</span>
+          {e.user_name ? (
+            <span
+              className="font-semibold text-white/80"
+              // Опознание по адресу — догадка: ключа в запросе не было.
+              title={
+                e.identity_source === "ip"
+                  ? `${e.client_ip} — опознан по адресу, ключа в запросе не было`
+                  : `${e.client_ip} · ключ ${e.key_id ?? ""}`
+              }
+            >
+              {e.user_name}
+              {e.identity_source === "ip" && <span className="text-white/35"> ~</span>}
+            </span>
+          ) : (
+            <span className="font-mono text-white/55">{e.client_ip}</span>
+          )}
           {e.model && (
             <span className="rounded-md border border-accent/25 bg-accent/[0.14] px-1.5 py-px text-[10px] font-semibold text-accent-glow">
               {e.model}

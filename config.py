@@ -47,6 +47,21 @@ class Settings(BaseSettings):
     # truncated for display — the bytes forwarded to the client are untouched).
     max_body_kb: int = Field(default=64)
 
+
+    # ─── Опознание клиентов ───────────────────────────────────────────────────
+    # Админский API lite-proxy, откуда берутся имена владельцев ключей
+    # (поле note). Пусто — имена не подтягиваются.
+    identity_admin_url: str = Field(default="")
+    identity_admin_token: str = Field(default="")
+    # Ручной справочник {"<key_id>": "Имя"} поверх автоматического.
+    identity_overrides_file: str = Field(default="identities.json")
+    identity_refresh_seconds: int = Field(default=300)
+
+    # Тело запроса режется отдельным, куда большим лимитом: у агентов оно
+    # доходит до сотен килобайт, и обрезка прятала как раз ту часть, ради
+    # которой в лог и смотрят. Ответы по-прежнему ограничены max_body_kb.
+    max_request_body_kb: int = Field(default=2048)
+
     # Capture toggles (the proxy still forwards everything either way).
     capture_request_body: bool = Field(default=True)
     capture_response_body: bool = Field(default=True)
@@ -65,6 +80,10 @@ class Settings(BaseSettings):
     @property
     def max_body_bytes(self) -> int:
         return max(1, self.max_body_kb) * 1024
+
+    @property
+    def max_request_body_bytes(self) -> int:
+        return max(1, self.max_request_body_kb) * 1024
 
 
 settings = Settings()
