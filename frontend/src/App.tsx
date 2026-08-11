@@ -4,6 +4,7 @@ import { StatsBar } from "./components/StatsBar";
 import { Toolbar } from "./components/Toolbar";
 import { RequestFeed } from "./components/RequestFeed";
 import { DetailPanel } from "./components/DetailPanel";
+import { EngineLoadBar } from "./components/EngineLoadBar";
 import { useLogStream } from "./ws";
 import { useStore } from "./store";
 
@@ -48,6 +49,7 @@ export default function App() {
     <div className="flex h-screen flex-col gap-3.5 p-4">
       <Header rpm={rpm} />
       <StatsBar rpm={rpm} buckets={buckets} />
+      <EngineLoadBar />
       <Toolbar sendConfig={sendConfig} />
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]">
         <RequestFeed />

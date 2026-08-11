@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     identity_overrides_file: str = Field(default="identities.json")
     identity_refresh_seconds: int = Field(default=300)
 
+    # ─── Очередь движка модели ────────────────────────────────────────────────
+    # Что опрашивать через GET /get_load: "имя=url,имя2=url2". У sglang своя
+    # очередь под капотом (--max-running-requests), и она не совпадает с
+    # очередью прокси. Пусто — опрос выключен.
+    load_probe_targets: str = Field(default="")
+    load_probe_interval_seconds: float = Field(default=2.0)
+
     # Тело запроса режется отдельным, куда большим лимитом: у агентов оно
     # доходит до сотен килобайт, и обрезка прятала как раз ту часть, ради
     # которой в лог и смотрят. Ответы по-прежнему ограничены max_body_kb.

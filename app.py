@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 import proxy
 from config import settings
 from logbus import bus
+from upstream_load import probe as load_probe
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 INDEX_HTML = WEB_DIR / "index.html"
@@ -32,7 +33,16 @@ DASH = settings.dashboard_path
 async def lifespan(app: FastAPI):
     await proxy.startup()
     await bus.start()
+    # Очередь движка рассылается отдельно от записей: её надо видеть и когда
+    # трафика нет, а обычная рассылка в это время молчит.
+    load_probe.configure(
+        targets=settings.load_probe_targets,
+        interval_seconds=settings.load_probe_interval_seconds,
+        on_update=lambda snap: bus.broadcast({"type": "load", "load": snap}),
+    )
+    await load_probe.start()
     yield
+    await load_probe.stop()
     await bus.stop()
     await proxy.shutdown()
 
@@ -100,7 +110,19 @@ async def set_config(request: Request) -> JSONResponse:
 
 
 async def get_logs(_: Request) -> JSONResponse:
-    return JSONResponse({"entries": bus.snapshot(), "config": bus.config(), "stats": bus.stats()})
+    return JSONResponse(
+        {
+            "entries": bus.snapshot(),
+            "config": bus.config(),
+            "stats": bus.stats(),
+            "load": load_probe.snapshot(),
+        }
+    )
+
+
+async def get_load(_: Request) -> JSONResponse:
+    """Текущая очередь движков модели (опрос GET /get_load)."""
+    return JSONResponse({"load": load_probe.snapshot()})
 
 
 async def clear_logs(_: Request) -> JSONResponse:
@@ -113,7 +135,13 @@ async def ws_logger(websocket: WebSocket) -> None:
     queue = bus.subscribe()
     try:
         await websocket.send_json(
-            {"type": "init", "entries": bus.snapshot(), "config": bus.config(), "stats": bus.stats()}
+            {
+                "type": "init",
+                "entries": bus.snapshot(),
+                "config": bus.config(),
+                "stats": bus.stats(),
+                "load": load_probe.snapshot(),
+            }
         )
     except Exception:
         bus.unsubscribe(queue)
@@ -149,6 +177,7 @@ app.add_api_route(f"{DASH}/healthz", healthz, methods=["GET"], include_in_schema
 app.add_api_route(f"{DASH}/api/config", get_config, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/config", set_config, methods=["POST"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/logs", get_logs, methods=["GET"], include_in_schema=False)
+app.add_api_route(f"{DASH}/api/load", get_load, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/clear", clear_logs, methods=["POST"], include_in_schema=False)
 app.add_api_websocket_route(f"{DASH}/ws", ws_logger)
 

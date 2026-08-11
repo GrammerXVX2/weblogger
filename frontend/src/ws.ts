@@ -31,7 +31,7 @@ export function useLogStream() {
     let backoff = 500;
     let timer: number | undefined;
 
-    const { init, ingest, setConfig, setConn } = useStore.getState();
+    const { init, ingest, setConfig, setConn, setLoad } = useStore.getState();
 
     const connect = () => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -51,7 +51,10 @@ export function useLogStream() {
         } catch {
           return;
         }
-        if (msg.type === "init") init(msg.entries ?? [], msg.stats, msg.config);
+        if (msg.type === "init") {
+          init(msg.entries ?? [], msg.stats, msg.config);
+          if (msg.load) setLoad(msg.load);
+        } else if (msg.type === "load") setLoad(msg.load ?? []);
         else if (msg.type === "batch") ingest(msg.entries ?? [], msg.stats);
         else if (msg.type === "config") setConfig(msg.config);
       };

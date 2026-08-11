@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Config, LogEntry, Stats, StatusFilter } from "./types";
+import type { Config, EngineLoad, LogEntry, Stats, StatusFilter } from "./types";
 
 const MAX_ENTRIES = 1500;
 const RECENT_MS = 1100;
@@ -19,6 +19,7 @@ interface State {
   config: Config | null;
   conn: ConnState;
   rateTimes: number[]; // epoch seconds, for activity chart / rate
+  load: EngineLoad[];
 
   // actions
   init: (entries: LogEntry[], stats: Stats, config: Config) => void;
@@ -30,6 +31,7 @@ interface State {
   setQuery: (q: string) => void;
   setConfig: (c: Config) => void;
   setConn: (c: ConnState) => void;
+  setLoad: (l: EngineLoad[]) => void;
   clearLocal: () => void;
 }
 
@@ -53,6 +55,7 @@ export const useStore = create<State>((set, get) => ({
   config: null,
   conn: "connecting",
   rateTimes: [],
+  load: [],
 
   init: (entries, stats, config) => {
     // server sends oldest→newest; we keep newest first
@@ -144,6 +147,7 @@ export const useStore = create<State>((set, get) => ({
   setQuery: (query) => set({ query }),
   setConfig: (config) => set({ config }),
   setConn: (conn) => set({ conn }),
+  setLoad: (load) => set({ load }),
 
   clearLocal: () =>
     set({

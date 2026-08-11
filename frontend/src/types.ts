@@ -93,6 +93,21 @@ export interface Config {
   upstream: string;
 }
 
+/** Очередь самого движка модели (sglang GET /get_load). */
+export interface EngineLoad {
+  name: string;
+  url?: string;
+  /** Запросов считается прямо сейчас. */
+  running?: number;
+  /** Придержано движком — это и есть его внутренняя очередь. */
+  waiting?: number;
+  tokens?: number;
+  pending_tokens?: number;
+  ranks?: number;
+  ts?: number;
+  error?: string;
+}
+
 export type StatusFilter = "all" | "2" | "4" | "5";
 
 export interface InitMsg {
@@ -100,6 +115,11 @@ export interface InitMsg {
   entries: LogEntry[];
   config: Config;
   stats: Stats;
+  load?: EngineLoad[];
+}
+export interface LoadMsg {
+  type: "load";
+  load: EngineLoad[];
 }
 export interface BatchMsg {
   type: "batch";
@@ -110,4 +130,4 @@ export interface ConfigMsg {
   type: "config";
   config: Config;
 }
-export type ServerMsg = InitMsg | BatchMsg | ConfigMsg;
+export type ServerMsg = InitMsg | BatchMsg | ConfigMsg | LoadMsg;

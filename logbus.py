@@ -121,6 +121,22 @@ class LogBus:
         if isinstance(status, int) and status >= 400:
             self._errors += 1
 
+    def broadcast(self, payload: dict[str, Any]) -> None:
+        """Разослать служебное сообщение подписчикам, минуя буфер записей.
+
+        Нужно для того, что не является запросом — например, загрузки движка:
+        её надо показывать постоянно, в том числе когда трафика нет и обычная
+        рассылка молчит.
+        """
+        dead: list[asyncio.Queue[list[dict[str, Any]]]] = []
+        for q in self._subscribers:
+            try:
+                q.put_nowait(payload)  # type: ignore[arg-type]
+            except asyncio.QueueFull:
+                dead.append(q)
+        for q in dead:
+            self._subscribers.discard(q)
+
     def subscribe(self) -> asyncio.Queue[list[dict[str, Any]]]:
         q: asyncio.Queue[list[dict[str, Any]]] = asyncio.Queue(maxsize=256)
         self._subscribers.add(q)
