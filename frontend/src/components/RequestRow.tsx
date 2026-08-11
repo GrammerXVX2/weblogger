@@ -90,10 +90,19 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
       </div>
 
       <div className="flex flex-col items-end gap-1">
-        <span className="font-mono text-[12px] font-bold" style={{ color: sc }}>
-          {e.status ?? "—"}
+        {e.in_flight ? (
+          <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-cyan2">
+            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-cyan2" />
+            идёт
+          </span>
+        ) : (
+          <span className="font-mono text-[12px] font-bold" style={{ color: sc }}>
+            {e.status ?? "—"}
+          </span>
+        )}
+        <span className="font-mono text-[11px] text-white/35">
+          {e.in_flight ? "" : fmtDur(e.duration_ms)}
         </span>
-        <span className="font-mono text-[11px] text-white/35">{fmtDur(e.duration_ms)}</span>
       </div>
 
       {recent && (

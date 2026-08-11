@@ -165,6 +165,11 @@ async def forward(request: Request) -> Any:
     base_entry["turn_key"] = turn_key
     base_entry["turn_started"] = turn_started
 
+    # Показываем запрос сразу: генерация идёт десятки секунд, и всё это время
+    # его не было видно в логгере вовсе.
+    record = base_entry
+    bus.open_entry(record)
+
     start = time.perf_counter()
     try:
         upstream_req = get_client().build_request(method, target, headers=fwd_headers, content=req_body)
@@ -172,9 +177,9 @@ async def forward(request: Request) -> Any:
     except httpx.RequestError as exc:
         duration_ms = round((time.perf_counter() - start) * 1000, 1)
         detail = str(exc) or exc.__class__.__name__
-        bus.publish(
+        bus.close_entry(
+            record,
             {
-                **base_entry,
                 "status": 502,
                 "duration_ms": duration_ms,
                 "response_content_type": "application/json",
@@ -183,7 +188,7 @@ async def forward(request: Request) -> Any:
                 "response_body": "",
                 "metrics": {},
                 "error": f"upstream connection error: {detail}",
-            }
+            },
         )
         return JSONResponse(
             status_code=502,
@@ -221,8 +226,7 @@ async def forward(request: Request) -> Any:
                 metrics = acc.metrics(duration_ms)
             else:
                 metrics = extract_metrics(response_ct, body_text)
-            entry: dict[str, Any] = {
-                **base_entry,
+            patch: dict[str, Any] = {
                 "status": upstream.status_code,
                 "duration_ms": duration_ms,
                 "ttfb_ms": ttfb_ms,
@@ -235,12 +239,12 @@ async def forward(request: Request) -> Any:
                 "stream": is_stream,
             }
             if settings.capture_response_body:
-                entry["response_body"] = body_text
+                patch["response_body"] = body_text
             if upstream.status_code >= 400:
-                entry["error"] = body_text[:2000]
+                patch["error"] = body_text[:2000]
             # Prefer the model echoed in the response, if any.
-            entry["model"] = _peek_model(body_text) or base_entry.get("model")
-            bus.publish(entry)
+            patch["model"] = _peek_model(body_text) or record.get("model")
+            bus.close_entry(record, patch)
 
     return StreamingResponse(
         streamer(),

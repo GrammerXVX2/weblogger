@@ -80,7 +80,15 @@ export const useStore = create<State>((set, get) => ({
     const recent = new Set(s.recent);
     const rateTimes = s.rateTimes.slice();
     for (const e of incoming) {
-      if (byId.has(e.id)) continue;
+      const prev = byId.get(e.id);
+      if (prev) {
+        // Повтор с тем же id — это завершение запроса, показанного «в полёте».
+        // Заменяем на месте: строка не должна прыгать в начало ленты.
+        byId.set(e.id, e);
+        const at = entries.indexOf(prev);
+        if (at >= 0) entries[at] = e;
+        continue;
+      }
       byId.set(e.id, e);
       entries.unshift(e);
       recent.add(e.id);

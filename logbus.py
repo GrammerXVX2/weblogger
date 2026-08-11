@@ -86,10 +86,37 @@ class LogBus:
     # ─── publish / subscribe ────────────────────────────────────────────────────
 
     def publish(self, entry: dict[str, Any]) -> None:
+        """Записать завершённый запрос (одним куском)."""
+        self.open_entry(entry)
+        self.close_entry(entry, {})
+
+    def open_entry(self, entry: dict[str, Any]) -> int:
+        """Показать запрос сразу, как только он принят.
+
+        Раньше запись появлялась только в момент завершения ответа: генерация
+        идёт десятки секунд, и всё это время в логгере не было ничего —
+        со стороны выглядело как «запрос отправлен, а его нет».
+
+        Запись кладётся в буфер и в рассылку немедленно, с пометкой
+        ``in_flight``; недостающие поля дополняются в close_entry.
+        """
         entry["id"] = next(self._ids)
+        entry["in_flight"] = True
         self._buffer.append(entry)
         self._pending.append(entry)
         self._total += 1
+        return entry["id"]
+
+    def close_entry(self, entry: dict[str, Any], patch: dict[str, Any]) -> None:
+        """Дополнить запись результатом и разослать её повторно.
+
+        В буфере лежит тот же объект, поэтому правка на месте обновляет и
+        снимок для новых подписчиков. Подписчикам запись уходит второй раз с
+        тем же id — интерфейс заменяет её по id.
+        """
+        entry.update(patch)
+        entry["in_flight"] = False
+        self._pending.append(entry)
         status = entry.get("status")
         if isinstance(status, int) and status >= 400:
             self._errors += 1
