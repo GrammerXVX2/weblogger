@@ -17,6 +17,10 @@ const TABS: { key: Tab; label: string }[] = [
 /** Что выгружать/копировать на текущей вкладке. */
 function payloadFor(e: LogEntry, tab: Tab, onlyPrompt: boolean): { text: string; name: string } {
   const stamp = new Date((e.ts ?? 0) * 1000).toISOString().replace(/[:.]/g, "-");
+  // У приватного ключа содержимого нет — копировать и выгружать нечего.
+  if (e.private && (tab === "request" || tab === "response")) {
+    return { text: "", name: "" };
+  }
   if (tab === "request") {
     const text = onlyPrompt ? e.user_prompt ?? "" : e.request_body ?? "";
     return { text, name: `request-${e.id}-${stamp}.json` };
@@ -144,6 +148,20 @@ function Body({
   onPick: (id: number) => void;
 }) {
   const m = e.metrics ?? {};
+  if (e.private && (tab === "request" || tab === "response")) {
+    return (
+      <div className="px-4 py-8 text-center">
+        <div className="mx-auto max-w-md rounded-xl border border-white/[0.07] bg-ink-950/60 px-5 py-6">
+          <div className="text-[13px] font-semibold text-white/80">Содержимое скрыто</div>
+          <div className="mt-2 text-[12px] leading-relaxed text-white/45">
+            У ключа включён приватный лог: тело запроса и ответ не сохраняются вовсе,
+            поэтому показать нечего. Остаются имя, модель, токены, длительность и статус —
+            вкладки «Обзор» и «Метрики» работают как обычно.
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (tab === "steps") {
     return (
       <div className="px-4 py-4">

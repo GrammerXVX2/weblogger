@@ -143,22 +143,33 @@ async def forward(request: Request) -> Any:
         "request_bytes": len(req_body),
         "request_truncated": len(req_body) > req_cap,
     }
-    if settings.capture_request_body:
-        base_entry["request_body"] = _decode(req_body[:req_cap], "")
-
     # Кто прислал: имя владельца ключа, либо выученная привязка адреса.
-    base_entry.update(registry.resolve(request.headers, effective_ip))
-    # Try to surface the requested model even before the response arrives.
-    base_entry["model"] = _peek_model(base_entry.get("request_body", ""))
-
+    who = registry.resolve(request.headers, effective_ip)
+    base_entry.update(who)
+    # Приватный лог: содержимое не сохраняется вовсе — ни тела, ни реплики,
+    # ни собранного ответа. Остаются имя, модель, токены, длительность,
+    # статус и размеры: статистика и лимиты не страдают, а прочитать, о чём
+    # человек спрашивал, нельзя даже с доступом к серверу.
+    private = bool(who.get("private"))
+    if settings.capture_request_body and not private:
+        base_entry["request_body"] = _decode(req_body[:req_cap], "")
+    # Модель берём из тела в памяти, а не из сохранённого куска: у приватного
+    # ключа сохранённого нет, но имя модели не секрет и нужно для статистики.
+    base_entry["model"] = _peek_model(_decode(req_body[:4096], ""))
     # Разбираем ПОЛНОЕ тело, а не обрезанное для показа: у ZCode запрос
     # доходит до 166 КБ, и реплика человека вместе с metadata.session_id
     # оказывается за границей 64 КБ — из сохранённого куска их не достать.
     info = parse_request(req_body, request.headers)
-    for field in (
-        "user_prompt", "session_id", "turn_id", "is_tool_step",
+    # Реплика человека — это и есть то, что прячем; счётчики и признак шага
+    # цикла не раскрывают содержания, поэтому остаются: без них лента
+    # превратилась бы в набор безликих строк.
+    fields = (
+        "session_id", "turn_id", "is_tool_step",
         "messages_count", "tools_count", "tool_results_count", "system_chars",
-    ):
+    )
+    if not private:
+        fields = ("user_prompt", *fields)
+    for field in fields:
         if field in info:
             base_entry[field] = info[field]
     turn_key, turn_started = _turns.assign(info, effective_ip)
@@ -226,6 +237,11 @@ async def forward(request: Request) -> Any:
                 metrics = acc.metrics(duration_ms)
             else:
                 metrics = extract_metrics(response_ct, body_text)
+            if private:
+                # Собранный текст ответа пересказывает вопрос — убираем его
+                # вместе с телом. Числа (токены, события, скорость) остаются.
+                metrics.pop("assembled_text", None)
+                body_text = ""
             patch: dict[str, Any] = {
                 "status": upstream.status_code,
                 "duration_ms": duration_ms,
@@ -238,12 +254,15 @@ async def forward(request: Request) -> Any:
                 "metrics": metrics,
                 "stream": is_stream,
             }
-            if settings.capture_response_body:
+            if settings.capture_response_body and not private:
                 patch["response_body"] = body_text
-            if upstream.status_code >= 400:
+            if upstream.status_code >= 400 and not private:
                 patch["error"] = body_text[:2000]
+            if private:
+                patch["private"] = True
             # Prefer the model echoed in the response, if any.
             patch["model"] = _peek_model(body_text) or record.get("model")
+
             bus.close_entry(record, patch)
 
     return StreamingResponse(

@@ -132,6 +132,7 @@ class IdentityRegistry:
                 self._by_key[str(kid)] = {
                     "name": str(val.get("name") or val.get("note") or ""),
                     "product": str(val.get("product") or ""),
+                    "private": bool(val.get("private") or val.get("private_log")),
                 }
 
     async def refresh(self) -> int:
@@ -158,6 +159,9 @@ class IdentityRegistry:
                             self._by_key[kid] = {
                                 "name": str(k.get("note") or ""),
                                 "product": str(k.get("product") or ""),
+                                # Приватный лог: содержимое запросов и ответов
+                                # этого ключа не сохраняется.
+                                "private": bool(k.get("private_log")),
                             }
                 else:
                     log.warning("identities: админский список вернул %s", r.status_code)
@@ -216,6 +220,7 @@ class IdentityRegistry:
             if known:
                 out["user_name"] = known.get("name") or ""
                 out["user_product"] = known.get("product") or ""
+                out["private"] = bool(known.get("private"))
             out["identity_source"] = "key"
             if ip and not is_shared_address(ip):
                 seen = self._by_ip.get(ip)
@@ -234,6 +239,7 @@ class IdentityRegistry:
             if known:
                 out["user_name"] = known.get("name") or ""
                 out["user_product"] = known.get("product") or ""
+                out["private"] = bool(known.get("private"))
             out["identity_source"] = "ip"
         return out
 

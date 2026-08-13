@@ -23,6 +23,7 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
   // именно раздувает расход — контекст или ответ.
   const tok = inTok != null || outTok != null ? `${inTok ?? "—"} → ${outTok ?? "—"} tok` : "";
   // Реплика человека вместо пути: путь у всех запросов ZCode одинаковый.
+  // У приватного ключа содержимого нет — показываем путь и метку.
   const title = e.user_prompt?.trim() || e.path;
 
   return (
@@ -81,6 +82,14 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
               title="Обращений к модели в этом ходе, включая цикл инструментов"
             >
               ×{calls}
+            </span>
+          )}
+          {e.private && (
+            <span
+              className="rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/60"
+              title="Приватный ключ: содержимое запроса и ответа не сохраняется"
+            >
+              скрыто
             </span>
           )}
           {e.user_prompt && <span className="font-mono text-white/25">{e.path}</span>}
