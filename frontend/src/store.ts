@@ -15,6 +15,7 @@ interface State {
   recent: Set<number>; // ids animated as "just arrived"
   filter: StatusFilter;
   query: string;
+  model: string | null; // выбранная модель (null = все)
   stats: Stats;
   config: Config | null;
   conn: ConnState;
@@ -29,6 +30,7 @@ interface State {
   flushPending: () => void;
   setFilter: (f: StatusFilter) => void;
   setQuery: (q: string) => void;
+  setModel: (m: string | null) => void;
   setConfig: (c: Config) => void;
   setConn: (c: ConnState) => void;
   setLoad: (l: EngineLoad[]) => void;
@@ -51,6 +53,7 @@ export const useStore = create<State>((set, get) => ({
   recent: new Set(),
   filter: "all",
   query: "",
+  model: null,
   stats: { total: 0, errors: 0, buffered: 0 },
   config: null,
   conn: "connecting",
@@ -145,6 +148,7 @@ export const useStore = create<State>((set, get) => ({
 
   setFilter: (filter) => set({ filter }),
   setQuery: (query) => set({ query }),
+  setModel: (model) => set({ model }),
   setConfig: (config) => set({ config }),
   setConn: (conn) => set({ conn }),
   setLoad: (load) => set({ load }),

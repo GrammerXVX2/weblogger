@@ -13,6 +13,10 @@
 Старый ``GET /get_load`` (список с ``num_reqs``/``num_tokens``/``num_pending_tokens``)
 sglang объявил устаревшим; к нему откатываемся, только если ``/v1/loads`` нет (404).
 
+Движки без обеих ручек (vLLM — у него нет ни ``/v1/loads``, ни ``/get_load``)
+отдают те же числа в Prometheus ``GET /metrics`` — это последний фоллбэк, так в
+строку очереди попадает и reranker на vLLM, а не только sglang.
+
 Модуль опрашивает его и держит последний снимок, чтобы интерфейс показывал
 загрузку постоянно, а не только когда идут запросы.
 """
@@ -20,12 +24,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 
 import httpx
 
 log = logging.getLogger("weblogger.load")
+
+# Имена Prometheus-метрик для фоллбэка. Первое совпавшее имя из группы и даёт
+# число — так один парсер покрывает и sglang, и vLLM.
+_METRIC_RUNNING = ("sglang:num_running_reqs", "vllm:num_requests_running")
+_METRIC_WAITING = ("sglang:num_queue_reqs", "vllm:num_requests_waiting")
+_METRIC_TOKENS = ("sglang:num_used_tokens",)  # у vLLM абсолютного счётчика нет
+_WANTED_METRICS = frozenset(_METRIC_RUNNING + _METRIC_WAITING + _METRIC_TOKENS)
+_MODEL_LABEL_RE = re.compile(r'model_name="([^"]*)"')
 
 
 def parse_targets(raw: str) -> list[tuple[str, str]]:
@@ -79,6 +92,53 @@ def _summarize(payload: Any) -> dict[str, Any] | None:
     }
 
 
+def _parse_metrics(text: str) -> dict[str, Any] | None:
+    """Свести Prometheus-экспозицию движка к running/waiting/tokens/model.
+
+    Gauge движок дублирует по рангам TP/PP/EP с одинаковым значением, поэтому по
+    каждому имени берём максимум, а не сумму. Возвращает None, если ни running,
+    ни waiting не нашлись.
+    """
+    best: dict[str, float] = {}
+    model: str | None = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        head, _, value = line.rpartition(" ")
+        if not head:
+            continue
+        name = head.split("{", 1)[0].strip()
+        if name not in _WANTED_METRICS:
+            continue
+        try:
+            v = float(value)
+        except ValueError:
+            continue
+        if name not in best or v > best[name]:
+            best[name] = v
+        if model is None:
+            m = _MODEL_LABEL_RE.search(head)
+            if m:
+                model = m.group(1)
+
+    def pick(names: tuple[str, ...]) -> float | None:
+        vals = [best[n] for n in names if n in best]
+        return max(vals) if vals else None
+
+    running = pick(_METRIC_RUNNING)
+    waiting = pick(_METRIC_WAITING)
+    if running is None and waiting is None:
+        return None
+    tokens = pick(_METRIC_TOKENS)
+    out: dict[str, Any] = {"running": int(running or 0), "waiting": int(waiting or 0)}
+    if tokens is not None:
+        out["tokens"] = int(tokens)
+    if model:
+        out["model"] = model
+    return out
+
+
 class LoadProbe:
     """Периодический опрос движков; последний снимок доступен всегда."""
 
@@ -97,6 +157,7 @@ class LoadProbe:
         self._on_update = on_update
 
     async def _poll_one(self, client: httpx.AsyncClient, name: str, url: str) -> None:
+        # 1) sglang /v1/loads (или устаревший /get_load).
         try:
             legacy = url in self._legacy
             r = await client.get(f"{url}{'/get_load' if legacy else '/v1/loads'}", timeout=4.0)
@@ -110,17 +171,25 @@ class LoadProbe:
                 else:
                     self._legacy.add(url)
                     r = await client.get(f"{url}/get_load", timeout=4.0)
-            if r.status_code != 200:
-                self._state[name] = {"name": name, "url": url, "error": f"HTTP {r.status_code}"}
-                return
-            summary = _summarize(r.json())
+            if r.status_code == 200:
+                summary = _summarize(r.json())
+                if summary is not None:
+                    self._state[name] = {"name": name, "url": url, "ts": time.time(), **summary}
+                    return
+        except Exception:  # noqa: BLE001 — пробуем /metrics
+            pass
+
+        # 2) Prometheus /metrics — для движков без /v1/loads (vLLM и т.п.).
+        try:
+            r = await client.get(f"{url}/metrics", timeout=4.0)
+            if r.status_code == 200:
+                summary = _parse_metrics(r.text)
+                if summary is not None:
+                    self._state[name] = {"name": name, "url": url, "ts": time.time(), **summary}
+                    return
+            self._state[name] = {"name": name, "url": url, "error": f"HTTP {r.status_code}"}
         except Exception as exc:  # noqa: BLE001 — недоступный движок не повод падать
             self._state[name] = {"name": name, "url": url, "error": type(exc).__name__}
-            return
-        if summary is None:
-            self._state[name] = {"name": name, "url": url, "error": "пустой ответ"}
-            return
-        self._state[name] = {"name": name, "url": url, "ts": time.time(), **summary}
 
     async def _loop(self) -> None:
         async with httpx.AsyncClient() as client:

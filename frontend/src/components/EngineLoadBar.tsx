@@ -10,6 +10,8 @@ import { useStore } from "../store";
  */
 export function EngineLoadBar() {
   const load = useStore((s) => s.load);
+  const model = useStore((s) => s.model);
+  const setModel = useStore((s) => s.setModel);
   if (!load.length) return null;
 
   return (
@@ -20,9 +22,34 @@ export function EngineLoadBar() {
       {load.map((l) => {
         const waiting = l.waiting ?? 0;
         const running = l.running ?? 0;
+        // Клик по движку фильтрует логи и метрики по его модели (повторный —
+        // сбрасывает). Работает только если метрики отдали model_name.
+        const active = !!l.model && model === l.model;
+        const clickable = !!l.model;
         return (
           <div key={l.name} className="flex items-center gap-2 text-[12px]">
-            <span className="font-semibold text-white/75">{l.name}</span>
+            <button
+              type="button"
+              disabled={!clickable}
+              onClick={() => setModel(active ? null : l.model ?? null)}
+              title={
+                clickable
+                  ? active
+                    ? "Показаны все модели ← клик снова, чтобы снять фильтр"
+                    : `Смотреть только ${l.model}`
+                  : l.url
+              }
+              className={
+                "font-semibold transition " +
+                (active
+                  ? "text-accent-glow"
+                  : clickable
+                    ? "text-white/75 hover:text-white cursor-pointer"
+                    : "text-white/75 cursor-default")
+              }
+            >
+              {l.name}
+            </button>
             {l.error ? (
               <span className="text-err/80" title={l.url}>
                 нет связи · {l.error}

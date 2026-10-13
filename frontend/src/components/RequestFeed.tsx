@@ -11,6 +11,7 @@ export function RequestFeed() {
   const entries = useStore((s) => s.entries);
   const filter = useStore((s) => s.filter);
   const query = useStore((s) => s.query);
+  const model = useStore((s) => s.model);
   const selectedId = useStore((s) => s.selectedId);
   const recent = useStore((s) => s.recent);
   const paused = useStore((s) => s.paused);
@@ -21,8 +22,13 @@ export function RequestFeed() {
   // Фильтруем по записям, а группируем после: иначе ход исчезал бы целиком
   // из-за того, что один его шаг не подошёл под фильтр.
   const list = useMemo(
-    () => groupTurns(entries.filter((e) => matchesEntry(e, filter, query))),
-    [entries, filter, query],
+    () =>
+      groupTurns(
+        entries.filter(
+          (e) => (!model || e.model === model) && matchesEntry(e, filter, query),
+        ),
+      ),
+    [entries, filter, query, model],
   );
 
   return (

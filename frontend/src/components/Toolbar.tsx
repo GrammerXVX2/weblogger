@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Search, Pause, Play, Trash2, Timer } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Search, Pause, Play, Trash2, Timer, Boxes } from "lucide-react";
 import clsx from "clsx";
 import { useStore } from "../store";
 import { apiUrl } from "../ws";
@@ -14,7 +14,22 @@ const FILTERS: { key: StatusFilter; label: string }[] = [
 
 export function Toolbar({ sendConfig }: { sendConfig: (ms: number) => void }) {
   const { filter, setFilter, query, setQuery, paused, togglePause, clearLocal, config } = useStore();
+  const entries = useStore((s) => s.entries);
+  const load = useStore((s) => s.load);
+  const model = useStore((s) => s.model);
+  const setModel = useStore((s) => s.setModel);
   const [throttle, setThrottle] = useState(400);
+
+  // Список моделей для селектора: всё, что встречалось в трафике, плюс модели
+  // из строки движков. Выбранную держим в списке всегда, чтобы не исчезала
+  // после очистки буфера.
+  const models = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of entries) if (e.model) set.add(e.model);
+    for (const l of load) if (l.model) set.add(l.model);
+    if (model) set.add(model);
+    return [...set].sort();
+  }, [entries, load, model]);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounce = useRef<number | undefined>(undefined);
   const dragging = useRef(false);
@@ -66,6 +81,27 @@ export function Toolbar({ sendConfig }: { sendConfig: (ms: number) => void }) {
           placeholder="Поиск по пути, IP, модели, телу…  ( / )"
           className="w-full bg-transparent font-mono text-[13px] text-white/90 outline-none placeholder:text-white/25"
         />
+      </label>
+
+      <label
+        className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-ink-950/70 px-3 py-2 text-xs"
+        title="Смотреть логи и метрики только по одной модели"
+      >
+        <Boxes size={14} className={model ? "text-accent-glow" : "text-white/30"} />
+        <select
+          value={model ?? ""}
+          onChange={(e) => setModel(e.target.value || null)}
+          className="max-w-[180px] cursor-pointer bg-transparent font-mono text-[12.5px] font-semibold text-white/85 outline-none"
+        >
+          <option value="" className="bg-ink-950 text-white">
+            Все модели
+          </option>
+          {models.map((m) => (
+            <option key={m} value={m} className="bg-ink-950 text-white">
+              {m}
+            </option>
+          ))}
+        </select>
       </label>
 
       <div className="flex gap-1.5">

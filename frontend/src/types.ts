@@ -125,10 +125,12 @@ export interface Config {
   upstream: string;
 }
 
-/** Очередь самого движка модели (sglang GET /get_load). */
+/** Очередь самого движка модели (sglang /v1/loads или Prometheus /metrics). */
 export interface EngineLoad {
   name: string;
   url?: string;
+  /** Реальное имя модели (есть в /metrics) — для связи с фильтром логов. */
+  model?: string;
   /** Запросов считается прямо сейчас. */
   running?: number;
   /** Придержано движком — это и есть его внутренняя очередь. */

@@ -20,8 +20,14 @@ export default function App() {
   useEffect(() => {
     const tick = () => {
       const now = Date.now() / 1000;
-      const times = useStore.getState().rateTimes.filter((t) => now - t <= 120);
-      useStore.setState({ rateTimes: times });
+      const st = useStore.getState();
+      const pruned = st.rateTimes.filter((t) => now - t <= 120);
+      useStore.setState({ rateTimes: pruned });
+      // При выборе модели активность считаем по её записям, иначе — по общему
+      // потоку (быстрый путь rateTimes).
+      const times = st.model
+        ? st.entries.filter((e) => e.model === st.model).map((e) => e.ts)
+        : pruned;
       const win = times.filter((t) => now - t <= WINDOW_S);
       setRpm(win.length);
       const b = new Array(WINDOW_S).fill(0);
