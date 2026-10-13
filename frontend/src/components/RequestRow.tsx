@@ -1,7 +1,9 @@
 import { memo } from "react";
 import clsx from "clsx";
+import { Paperclip } from "lucide-react";
 import type { LogEntry } from "../types";
 import { fmtDur, fmtTime, methodColor, statusColor } from "../lib/format";
+import { uniqueMedia } from "./MediaGallery";
 
 interface Props {
   e: LogEntry;
@@ -25,6 +27,7 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
   // Реплика человека вместо пути: путь у всех запросов ZCode одинаковый.
   // У приватного ключа содержимого нет — показываем путь и метку.
   const title = e.user_prompt?.trim() || e.path;
+  const media = uniqueMedia(e.media);
 
   return (
     <div
@@ -90,6 +93,15 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
               title="Приватный ключ: содержимое запроса и ответа не сохраняется"
             >
               скрыто
+            </span>
+          )}
+          {media.length > 0 && (
+            <span
+              className="flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/70"
+              title={"Вложения: " + media.map((m) => m.name || m.mime || m.kind).join(", ")}
+            >
+              <Paperclip size={10} />
+              {media.length}
             </span>
           )}
           {e.user_prompt && <span className="font-mono text-white/25">{e.path}</span>}

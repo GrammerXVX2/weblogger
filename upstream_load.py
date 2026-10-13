@@ -5,10 +5,13 @@
 остальные ждут. Эта очередь не совпадает с очередью прокси и по логам видна
 только строками вида ``#running-req: 1 ... #queue-req: 5``.
 
-Живые числа отдаёт ``GET /get_load``:
+Живые числа отдаёт ``GET /v1/loads``:
 
-    [{"dp_rank": 0, "num_reqs": 3, "num_waiting_reqs": 0,
-      "num_tokens": 37248, "num_pending_tokens": 0, "ts_tic": ...}]
+    {"loads": [{"dp_rank": 0, "num_running_reqs": 3, "num_waiting_reqs": 0,
+                "num_used_tokens": 37248, "num_waiting_uncached_tokens": 0, ...}], ...}
+
+Старый ``GET /get_load`` (список с ``num_reqs``/``num_tokens``/``num_pending_tokens``)
+sglang объявил устаревшим; к нему откатываемся, только если ``/v1/loads`` нет (404).
 
 Модуль опрашивает его и держит последний снимок, чтобы интерфейс показывал
 загрузку постоянно, а не только когда идут запросы.
@@ -46,11 +49,13 @@ def parse_targets(raw: str) -> list[tuple[str, str]]:
 
 
 def _summarize(payload: Any) -> dict[str, Any] | None:
-    """Свести ответ /get_load к одному набору чисел.
+    """Свести ответ /v1/loads (или старого /get_load) к одному набору чисел.
 
     При data-parallel движок отдаёт по записи на ранг — складываем: человеку
     важна общая загрузка, а не раскладка по рангам.
     """
+    if isinstance(payload, dict):
+        payload = payload.get("loads")
     if not isinstance(payload, list) or not payload:
         return None
     running = waiting = tokens = pending = 0
@@ -59,10 +64,10 @@ def _summarize(payload: Any) -> dict[str, Any] | None:
         if not isinstance(item, dict):
             continue
         ranks += 1
-        running += int(item.get("num_reqs") or 0)
+        running += int(item.get("num_running_reqs", item.get("num_reqs")) or 0)
         waiting += int(item.get("num_waiting_reqs") or 0)
-        tokens += int(item.get("num_tokens") or 0)
-        pending += int(item.get("num_pending_tokens") or 0)
+        tokens += int(item.get("num_used_tokens", item.get("num_tokens")) or 0)
+        pending += int(item.get("num_waiting_uncached_tokens", item.get("num_pending_tokens")) or 0)
     if not ranks:
         return None
     return {
@@ -83,6 +88,8 @@ class LoadProbe:
         self._state: dict[str, dict[str, Any]] = {}
         self._task: asyncio.Task[None] | None = None
         self._on_update: Any = None
+        # движки без /v1/loads (старый sglang) — опрашиваем по /get_load
+        self._legacy: set[str] = set()
 
     def configure(self, targets: str, interval_seconds: float, on_update: Any = None) -> None:
         self._targets = parse_targets(targets)
@@ -91,7 +98,18 @@ class LoadProbe:
 
     async def _poll_one(self, client: httpx.AsyncClient, name: str, url: str) -> None:
         try:
-            r = await client.get(f"{url}/get_load", timeout=4.0)
+            legacy = url in self._legacy
+            r = await client.get(f"{url}{'/get_load' if legacy else '/v1/loads'}", timeout=4.0)
+            if r.status_code == 404:
+                # Переключаемся в обе стороны: пока движок перезапускается,
+                # /v1/loads может кратко отдать 404, а в sglang 0.5.21 /get_load
+                # удалён — «залипнуть» на старом пути значит потерять очередь.
+                if legacy:
+                    self._legacy.discard(url)
+                    r = await client.get(f"{url}/v1/loads", timeout=4.0)
+                else:
+                    self._legacy.add(url)
+                    r = await client.get(f"{url}/get_load", timeout=4.0)
             if r.status_code != 200:
                 self._state[name] = {"name": name, "url": url, "error": f"HTTP {r.status_code}"}
                 return

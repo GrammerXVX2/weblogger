@@ -102,3 +102,16 @@ input[type="range"]::-moz-range-thumb {
 .text-balance {
   text-wrap: balance;
 }
+
+/* Шахматка под картинками: прозрачные области PNG видны, а не сливаются с фоном. */
+.bg-checker {
+  background-color: #0b0d12;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.045) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.045) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.045) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.045) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+

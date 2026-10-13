@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { MousePointerClick, Copy, Check, Download, AlertTriangle } from "lucide-react";
+import { MousePointerClick, Copy, Check, Download, AlertTriangle, Paperclip } from "lucide-react";
 import { useStore } from "../store";
 import type { LogEntry } from "../types";
 import { fmtBytes, fmtDur, fmtTime, methodColor, statusColor } from "../lib/format";
 import { JsonView } from "./JsonView";
+import { MediaGallery, uniqueMedia } from "./MediaGallery";
 
-type Tab = "overview" | "request" | "response" | "metrics" | "steps";
+type Tab = "overview" | "request" | "media" | "response" | "metrics" | "steps";
 const TABS: { key: Tab; label: string }[] = [
   { key: "overview", label: "Обзор" },
   { key: "request", label: "Запрос" },
@@ -24,6 +25,9 @@ function payloadFor(e: LogEntry, tab: Tab, onlyPrompt: boolean): { text: string;
   if (tab === "request") {
     const text = onlyPrompt ? e.user_prompt ?? "" : e.request_body ?? "";
     return { text, name: `request-${e.id}-${stamp}.json` };
+  }
+  if (tab === "media") {
+    return { text: JSON.stringify(uniqueMedia(e.media), null, 2), name: `media-${e.id}-${stamp}.json` };
   }
   if (tab === "response") {
     return { text: e.response_body ?? "", name: `response-${e.id}-${stamp}.json` };
@@ -139,6 +143,7 @@ function Body({
   setOnlyPrompt,
   steps,
   onPick,
+  goMedia,
 }: {
   e: LogEntry;
   tab: Tab;
@@ -146,6 +151,7 @@ function Body({
   setOnlyPrompt: (v: boolean) => void;
   steps: LogEntry[];
   onPick: (id: number) => void;
+  goMedia: () => void;
 }) {
   const m = e.metrics ?? {};
   if (e.private && (tab === "request" || tab === "response")) {
@@ -159,6 +165,18 @@ function Body({
             вкладки «Обзор» и «Метрики» работают как обычно.
           </div>
         </div>
+      </div>
+    );
+  }
+  if (tab === "media") {
+    const list = uniqueMedia(e.media);
+    return (
+      <div className="px-4 py-4">
+        <div className="mb-3 flex items-center gap-2 text-[11px] text-white/35">
+          Вложений: {list.length}
+          <TabActions e={e} tab={tab} onlyPrompt={onlyPrompt} />
+        </div>
+        <MediaGallery items={list} />
       </div>
     );
   }
@@ -252,12 +270,16 @@ function Body({
     );
   }
   if (tab === "request") {
-    const showPrompt = onlyPrompt && !!e.user_prompt;
+    const allMedia = uniqueMedia(e.media);
+    const promptMedia = allMedia.filter((m) => m.in_prompt);
+    // Человек мог прислать одну картинку без текста — это тоже его запрос.
+    const canPrompt = !!e.user_prompt || promptMedia.length > 0;
+    const showPrompt = onlyPrompt && canPrompt;
     return (
       <div className="px-4 py-4">
         <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-white/35">
           {e.request_content_type || "body"} · {fmtBytes(e.request_bytes)}
-          {e.user_prompt && (
+          {canPrompt && (
             <button
               onClick={() => setOnlyPrompt(!onlyPrompt)}
               className={
@@ -274,11 +296,30 @@ function Body({
           <TabActions e={e} tab={tab} onlyPrompt={showPrompt} />
         </div>
         {showPrompt ? (
-          <pre className="m-0 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-ink-950 p-4 font-mono text-[12.5px] leading-relaxed text-white/85">
-            {e.user_prompt}
-          </pre>
+          <>
+            {e.user_prompt && (
+              <pre className="m-0 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-ink-950 p-4 font-mono text-[12.5px] leading-relaxed text-white/85">
+                {e.user_prompt}
+              </pre>
+            )}
+            {promptMedia.length > 0 && (
+              <div className={e.user_prompt ? "mt-3" : ""}>
+                <MediaGallery items={promptMedia} compact />
+              </div>
+            )}
+          </>
         ) : (
-          <JsonView text={e.request_body ?? ""} />
+          <>
+            {allMedia.length > 0 && (
+              <button
+                onClick={goMedia}
+                className="mb-2 flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/[0.1] px-2.5 py-1.5 text-[11px] font-semibold text-accent-glow transition hover:bg-accent/[0.18]"
+              >
+                <Paperclip size={12} /> Вложения вынесены из тела — открыть ({allMedia.length})
+              </button>
+            )}
+            <JsonView text={e.request_body ?? ""} />
+          </>
         )}
         {!showPrompt && e.request_truncated && (
           <div className="mt-2 text-[11px] text-warn">⚠ Тело обрезано до лимита захвата</div>
@@ -346,10 +387,17 @@ export function DetailPanel() {
       .sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
   }, [entries, e]);
 
-  const tabs = useMemo(
-    () => (steps.length > 1 ? [...TABS, { key: "steps" as Tab, label: `Список · ${steps.length}` }] : TABS),
-    [steps.length],
-  );
+  const mediaCount = useMemo(() => uniqueMedia(e?.media).length, [e?.media]);
+
+  const tabs = useMemo(() => {
+    const list = [...TABS];
+    if (mediaCount > 0) list.splice(2, 0, { key: "media", label: `Вложения · ${mediaCount}` });
+    if (steps.length > 1) list.push({ key: "steps", label: `Список · ${steps.length}` });
+    return list;
+  }, [steps.length, mediaCount]);
+  // У другой записи выбранной вкладки может не быть (нет вложений, один шаг) —
+  // тогда обзор, а не пустая панель.
+  const active: Tab = tabs.some((t) => t.key === tab) ? tab : "overview";
 
   return (
     <section className="glass flex min-h-0 flex-col overflow-hidden">
@@ -396,7 +444,7 @@ export function DetailPanel() {
                 onClick={() => setTab(t.key)}
                 className={
                   "relative -mb-px rounded-t-lg px-3 py-2 text-xs font-semibold transition " +
-                  (tab === t.key
+                  (active === t.key
                     ? "border border-b-0 border-white/[0.07] bg-ink-850 text-white"
                     : "text-white/40 hover:text-white/70")
                 }
@@ -408,7 +456,7 @@ export function DetailPanel() {
 
           <AnimatePresence mode="wait">
             <motion.div
-              key={tab + ":" + e.id}
+              key={active + ":" + e.id}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
@@ -416,11 +464,12 @@ export function DetailPanel() {
             >
               <Body
                 e={e}
-                tab={tab}
+                tab={active}
                 onlyPrompt={onlyPrompt}
                 setOnlyPrompt={setOnlyPrompt}
                 steps={steps}
                 onPick={select}
+                goMedia={() => setTab("media")}
               />
             </motion.div>
           </AnimatePresence>

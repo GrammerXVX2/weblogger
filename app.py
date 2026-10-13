@@ -10,17 +10,28 @@ forwarded upstream unchanged and mirrored, live, to the dashboard at
 from __future__ import annotations
 
 import asyncio
+import mimetypes
+import re
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 
 import proxy
 from config import settings
 from logbus import bus
+from media import store as media_store
 from upstream_load import probe as load_probe
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -92,7 +103,7 @@ async def dashboard(_: Request) -> HTMLResponse:
 
 
 async def healthz(_: Request) -> JSONResponse:
-    return JSONResponse({"status": "ok", **bus.stats()})
+    return JSONResponse({"status": "ok", **bus.stats(), "media": media_store.stats()})
 
 
 async def get_config(_: Request) -> JSONResponse:
@@ -127,6 +138,7 @@ async def get_load(_: Request) -> JSONResponse:
 
 async def clear_logs(_: Request) -> JSONResponse:
     bus.clear()
+    media_store.clear()
     return JSONResponse({"status": "cleared", **bus.stats()})
 
 
@@ -172,6 +184,116 @@ async def ws_logger(websocket: WebSocket) -> None:
         bus.unsubscribe(queue)
 
 
+# ─── Вложения ───────────────────────────────────────────────────────────────
+
+_MEDIA_ID = re.compile(r"[0-9a-f]{32}")
+
+# Что браузер показывает сам и что не исполняет код. Остальное отдаётся
+# вложением на скачивание: HTML или SVG, открытые на адресе логгера, могли бы
+# выполнить скрипт от его имени.
+_INLINE_TYPES = {
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+    "image/bmp",
+    "image/svg+xml",
+    "application/pdf",
+    "text/plain",
+}
+
+
+def _parse_range(value: str, size: int) -> tuple[int, int] | str | None:
+    """Заголовок Range → (начало, конец); "full" — отдать целиком; None — 416."""
+    unit, _, spec = value.partition("=")
+    if unit.strip().lower() != "bytes" or "," in spec:
+        return "full"
+    first, _, last = spec.strip().partition("-")
+    try:
+        if first == "":
+            tail = int(last)
+            if tail <= 0:
+                return None
+            start, end = max(0, size - tail), size - 1
+        else:
+            start = int(first)
+            end = int(last) if last else size - 1
+    except ValueError:
+        return "full"
+    end = min(end, size - 1)
+    if start >= size or start > end:
+        return None
+    return start, end
+
+
+def _iter_file(handle, start: int, end: int, chunk: int = 256 * 1024):
+    try:
+        handle.seek(start)
+        left = end - start + 1
+        while left > 0:
+            data = handle.read(min(chunk, left))
+            if not data:
+                break
+            left -= len(data)
+            yield data
+    finally:
+        handle.close()
+
+
+async def get_media(request: Request) -> Response:
+    """Файл вложения — с поддержкой Range.
+
+    Starlette 0.38 в FileResponse диапазоны не отдаёт, а без ответа 206 в
+    плеере не работает перемотка, Safari же видео не играет вовсе.
+    """
+    media_id = request.path_params.get("media_id", "")
+    found = media_store.get(media_id) if _MEDIA_ID.fullmatch(media_id) else None
+    if found is None:
+        return JSONResponse(
+            {"error": "not_found", "detail": "файла нет: вытеснен из хранилища или логгер перезапускался"},
+            status_code=404,
+        )
+    meta, path = found
+    try:
+        handle = open(path, "rb")
+    except FileNotFoundError:
+        return JSONResponse({"error": "not_found", "detail": "файл вытеснен из хранилища"}, status_code=404)
+
+    size, mime = meta.size, meta.mime
+    download = request.query_params.get("download") in ("1", "true")
+    name = request.query_params.get("name") or media_id + (mimetypes.guess_extension(mime) or "")
+    inline = not download and (mime in _INLINE_TYPES or mime.startswith(("audio/", "video/")))
+    headers = {
+        "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
+        # Адрес — хеш содержимого: по одному адресу всегда одни и те же байты.
+        "Cache-Control": "private, max-age=86400, immutable",
+        "Content-Disposition": (
+            f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{urllib.parse.quote(name)}"
+        ),
+    }
+    if mime == "image/svg+xml" or not inline:
+        headers["Content-Security-Policy"] = "sandbox"
+
+    start, end, status = 0, size - 1, 200
+    rng = request.headers.get("range")
+    if rng and size > 0:
+        parsed = _parse_range(rng, size)
+        if parsed is None:
+            handle.close()
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        if parsed != "full":
+            start, end = parsed
+            status = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(max(0, end - start + 1))
+    if request.method == "HEAD" or size == 0:
+        handle.close()
+        return Response(status_code=status, headers=headers, media_type=mime)
+    return StreamingResponse(_iter_file(handle, start, end), status_code=status, headers=headers, media_type=mime)
+
+
 # Register dashboard routes BEFORE the catch-all so they are matched first.
 app.add_api_route(f"{DASH}/healthz", healthz, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/config", get_config, methods=["GET"], include_in_schema=False)
@@ -179,6 +301,9 @@ app.add_api_route(f"{DASH}/api/config", set_config, methods=["POST"], include_in
 app.add_api_route(f"{DASH}/api/logs", get_logs, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/load", get_load, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/clear", clear_logs, methods=["POST"], include_in_schema=False)
+app.add_api_route(
+    f"{DASH}/api/media/{{media_id}}", get_media, methods=["GET", "HEAD"], include_in_schema=False
+)
 app.add_api_websocket_route(f"{DASH}/ws", ws_logger)
 
 # Built SPA assets (hashed JS/CSS). Mounted only when a build is present.

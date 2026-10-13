@@ -7,6 +7,7 @@ record that is published to the bus.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -18,7 +19,12 @@ from capture import StreamAccumulator, TurnTracker, parse_request
 from config import settings
 from identity import registry
 from logbus import bus
+from media import NOT_JSON, extract_media, store as media_store
 from metrics import extract_metrics
+
+# Тело крупнее этого разбирается в потоке: декодирование мегабайтов base64
+# не должно замирать весь цикл событий, пока идут чужие стримы.
+_THREAD_PARSE_BYTES = 256 * 1024
 
 # Номера ходов живут между запросами: цикл инструментов одного хода приходит
 # несколькими запросами подряд и должен получить общий ключ.
@@ -58,6 +64,12 @@ def get_client() -> httpx.AsyncClient:
 
 async def startup() -> None:
     get_client()
+    if settings.capture_media:
+        media_store.configure(
+            settings.media_dir,
+            max_item_bytes=settings.media_max_item_mb << 20,
+            max_total_bytes=settings.media_max_total_mb << 20,
+        )
     registry.configure(
         admin_url=settings.identity_admin_url,
         admin_token=settings.identity_admin_token,
@@ -151,15 +163,34 @@ async def forward(request: Request) -> Any:
     # статус и размеры: статистика и лимиты не страдают, а прочитать, о чём
     # человек спрашивал, нельзя даже с доступом к серверу.
     private = bool(who.get("private"))
+    # Вложения выносятся из тела до показа: иначе base64 на мегабайты упирается
+    # в лимит захвата и едет в каждый кадр WebSocket. У приватного ключа не
+    # сохраняется ничего — вложения тоже.
+    extracted = None
+    if settings.capture_media and not private and req_body:
+        ctype = request.headers.get("content-type", "")
+        if len(req_body) > _THREAD_PARSE_BYTES:
+            extracted = await asyncio.to_thread(extract_media, req_body, ctype)
+        else:
+            extracted = extract_media(req_body, ctype)
     if settings.capture_request_body and not private:
-        base_entry["request_body"] = _decode(req_body[:req_cap], "")
+        if extracted is not None and extracted.display is not None:
+            base_entry["request_body"] = extracted.display[:req_cap]
+            base_entry["request_truncated"] = len(extracted.display) > req_cap
+        else:
+            base_entry["request_body"] = _decode(req_body[:req_cap], "")
+    if extracted is not None and extracted.items:
+        base_entry["media"] = extracted.items
     # Модель берём из тела в памяти, а не из сохранённого куска: у приватного
     # ключа сохранённого нет, но имя модели не секрет и нужно для статистики.
     base_entry["model"] = _peek_model(_decode(req_body[:4096], ""))
     # Разбираем ПОЛНОЕ тело, а не обрезанное для показа: у ZCode запрос
     # доходит до 166 КБ, и реплика человека вместе с metadata.session_id
     # оказывается за границей 64 КБ — из сохранённого куска их не достать.
-    info = parse_request(req_body, request.headers)
+    if extracted is not None and extracted.body is not NOT_JSON:
+        info = parse_request(req_body, request.headers, body=extracted.body)
+    else:
+        info = parse_request(req_body, request.headers)
     # Реплика человека — это и есть то, что прячем; счётчики и признак шага
     # цикла не раскрывают содержания, поэтому остаются: без них лента
     # превратилась бы в набор безликих строк.

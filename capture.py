@@ -25,6 +25,9 @@ from typing import Any
 # Сколько символов запроса человека держать в записи.
 _PROMPT_CAP = 4000
 
+# Тело ещё не разобрано — parse_request разберёт его сам.
+_UNPARSED: Any = object()
+
 
 def _text_from_content(content: Any) -> str:
     """Собрать текст сообщения, игнорируя служебные блоки.
@@ -83,12 +86,13 @@ def _zcode_session_id(body: dict[str, Any]) -> str | None:
     return None
 
 
-def parse_request(raw: bytes, headers: Any = None) -> dict[str, Any]:
+def parse_request(raw: bytes, headers: Any = None, body: Any = _UNPARSED) -> dict[str, Any]:
     """Разобрать тело запроса: что спросил человек и к какому ходу это относится.
 
     Параметры:
     - raw: полное тело запроса (до обрезки для показа).
     - headers: заголовки запроса; читаются x-query-id / x-turn-id / x-session-id.
+    - body: уже разобранный JSON, если он есть — большие тела не разбираются дважды.
 
     Выходные данные:
     - Словарь с полями user_prompt, session_id, turn_id, is_tool_step,
@@ -108,12 +112,13 @@ def parse_request(raw: bytes, headers: Any = None) -> dict[str, Any]:
         if sid:
             out["session_id"] = str(sid)
 
-    if not raw:
-        return out
-    try:
-        body = json.loads(raw)
-    except (TypeError, ValueError, UnicodeDecodeError):
-        return out
+    if body is _UNPARSED:
+        if not raw:
+            return out
+        try:
+            body = json.loads(raw)
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return out
     if not isinstance(body, dict):
         return out
 

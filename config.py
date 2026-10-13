@@ -73,6 +73,18 @@ class Settings(BaseSettings):
     capture_request_body: bool = Field(default=True)
     capture_response_body: bool = Field(default=True)
 
+    # ─── Вложения ─────────────────────────────────────────────────────────────
+    # Картинки, документы, аудио и видео из запросов выносятся из тела на диск
+    # и открываются в интерфейсе. Каталог очищается при каждом старте: буфер
+    # записей живёт в памяти, и ссылаться на старые файлы после перезапуска
+    # некому.
+    capture_media: bool = Field(default=True)
+    media_dir: str = Field(default="/tmp/weblogger-media")
+    # Файл крупнее не сохраняется: в карточке будет причина.
+    media_max_item_mb: int = Field(default=64)
+    # Общий объём; сверх него вытесняются давно не встречавшиеся файлы.
+    media_max_total_mb: int = Field(default=4096)
+
     @field_validator("upstream_base_url", mode="after")
     @classmethod
     def _strip_trailing_slash(cls, v: str) -> str:

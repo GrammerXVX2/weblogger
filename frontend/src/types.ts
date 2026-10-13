@@ -12,6 +12,34 @@ export interface Metrics {
   thinking_chars?: number;
 }
 
+export type MediaKind = "image" | "audio" | "video" | "pdf" | "text" | "file";
+
+/** Вложение, вынутое из тела запроса: картинка, документ, аудио или видео. */
+export interface MediaItem {
+  /** Хеш содержимого; файл отдаётся по {base}/api/media/{id}. Нет — не сохранён. */
+  id?: string;
+  kind: MediaKind;
+  mime?: string;
+  size?: number;
+  name?: string;
+  /** Где нашлось: openai.image_url, anthropic.document, ollama.images, multipart… */
+  source: string;
+  stored: boolean;
+  /** Почему не сохранён (например, больше лимита на файл). */
+  reason?: string;
+  /** Клиент прислал ссылку на внешний ресурс, а не сам файл. */
+  remote?: boolean;
+  url?: string;
+  message_index?: number;
+  role?: string;
+  /** Вложено в последнюю реплику человека. */
+  in_prompt?: boolean;
+  /** Пришло результатом вызова инструмента. */
+  from_tool?: boolean;
+  /** Сколько раз встретилось в этом запросе. */
+  repeats?: number;
+}
+
 export interface LogEntry {
   id: number;
   ts: number;
@@ -66,6 +94,8 @@ export interface LogEntry {
   in_flight?: boolean;
   /** Приватный ключ: содержимое запроса и ответа не сохранялось. */
   private?: boolean;
+  /** Вложения запроса; в request_body на их месте стоят короткие метки. */
+  media?: MediaItem[];
 }
 
 /** Ход человека: первая запись плюс шаги цикла инструментов. */
