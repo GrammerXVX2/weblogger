@@ -26,7 +26,7 @@ export function JsonView({ text }: { text: string }) {
   const html = useMemo(() => (text ? highlight(text) : '<span class="j-punct">(пусто)</span>'), [text]);
   return (
     <pre
-      className="m-0 max-h-[46vh] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-ink-950 p-4 font-mono text-[12.5px] leading-relaxed"
+      className="m-0 max-h-[46vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-bg-inset p-3 font-mono text-[12.5px] leading-[1.4]"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
