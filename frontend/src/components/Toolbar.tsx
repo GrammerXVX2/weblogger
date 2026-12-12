@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, Pause, Play, Trash2, Timer, Boxes } from "lucide-react";
 import clsx from "clsx";
 import { useStore } from "../store";
+import { useLocalSettings } from "../localSettings";
 import { apiUrl } from "../ws";
 import type { StatusFilter } from "../types";
 
@@ -12,13 +13,16 @@ const FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "5", label: "5xx" },
 ];
 
-export function Toolbar({ sendConfig }: { sendConfig: (ms: number) => void }) {
-  const { filter, setFilter, query, setQuery, paused, togglePause, clearLocal, config } = useStore();
+export function Toolbar() {
+  const { filter, setFilter, query, setQuery, paused, togglePause, clearLocal } = useStore();
   const entries = useStore((s) => s.entries);
   const load = useStore((s) => s.load);
   const model = useStore((s) => s.model);
   const setModel = useStore((s) => s.setModel);
-  const [throttle, setThrottle] = useState(400);
+  // Локальный троттлинг (design-v2 §6): пишем в localSettings, сервер не трогаем.
+  const throttleMs = useStore((s) => s.throttleMs);
+  const setThrottleMs = (ms: number) => useLocalSettings.getState().setThrottleMs(ms);
+  const [throttle, setThrottle] = useState(throttleMs);
 
   // Список моделей для селектора: всё, что встречалось в трафике, плюс модели
   // из строки движков. Выбранную держим в списке всегда, чтобы не исчезала
@@ -34,10 +38,10 @@ export function Toolbar({ sendConfig }: { sendConfig: (ms: number) => void }) {
   const debounce = useRef<number | undefined>(undefined);
   const dragging = useRef(false);
 
-  // sync slider from server config unless the user is dragging it
+  // sync slider from localSettings (no server sync, §6) unless dragging
   useEffect(() => {
-    if (config && !dragging.current) setThrottle(config.flush_interval_ms);
-  }, [config]);
+    if (!dragging.current) setThrottle(throttleMs);
+  }, [throttleMs]);
 
   // global "/" focuses search
   useEffect(() => {
@@ -56,7 +60,7 @@ export function Toolbar({ sendConfig }: { sendConfig: (ms: number) => void }) {
     setThrottle(v);
     clearTimeout(debounce.current);
     debounce.current = window.setTimeout(() => {
-      sendConfig(v);
+      setThrottleMs(v);
       dragging.current = false;
     }, 220);
   };

@@ -13,7 +13,6 @@ export function RequestFeed() {
   const query = useStore((s) => s.query);
   const model = useStore((s) => s.model);
   const selectedId = useStore((s) => s.selectedId);
-  const recent = useStore((s) => s.recent);
   const paused = useStore((s) => s.paused);
   const pending = useStore((s) => s.pending);
   const select = useStore((s) => s.select);
@@ -73,7 +72,6 @@ export function RequestFeed() {
                 promptTokens={t.promptTokens || undefined}
                 evalTokens={t.evalTokens || undefined}
                 selected={selectedId === t.lead.id}
-                recent={recent.has(t.lead.id)}
                 onClick={() => select(t.lead.id)}
               />
             )}
