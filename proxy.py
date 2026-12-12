@@ -127,6 +127,18 @@ def _decode(buf: bytes, content_encoding: str) -> str:
     return buf.decode("utf-8", errors="replace")
 
 
+def _bump_turn_count(record: dict[str, Any]) -> None:
+    """Дописать записи размер её хода на момент закрытия.
+
+    turn_count растёт по мере хода — интерфейсу этого достаточно: записи в
+    logbus изменяемы по id, и подписчики получают обновление каждой записи.
+    """
+    key = record.get("turn_key")
+    if not key:
+        return
+    record["turn_count"] = max(int(record.get("turn_seq") or 0) + 1, _turns.count(key))
+
+
 async def forward(request: Request) -> Any:
     cap = settings.max_body_bytes
     # Запрос режется отдельным лимитом: у агентов тело доходит до сотен
@@ -195,7 +207,7 @@ async def forward(request: Request) -> Any:
     # цикла не раскрывают содержания, поэтому остаются: без них лента
     # превратилась бы в набор безликих строк.
     fields = (
-        "session_id", "turn_id", "is_tool_step",
+        "session_id", "turn_id", "is_tool_step", "synthetic",
         "messages_count", "tools_count", "tool_results_count", "system_chars",
     )
     if not private:
@@ -203,9 +215,16 @@ async def forward(request: Request) -> Any:
     for field in fields:
         if field in info:
             base_entry[field] = info[field]
+    # Привязка хода учитывает, от кого пришёл запрос: сабагент наследует ход
+    # последней реплики того же клиента, поэтому клиент нужен и здесь.
+    info["client_ip"] = effective_ip
+    if isinstance(who, dict) and who.get("key_id"):
+        info["key_id"] = who["key_id"]
     turn_key, turn_started = _turns.assign(info, effective_ip)
     base_entry["turn_key"] = turn_key
     base_entry["turn_started"] = turn_started
+    base_entry["turn_seq"] = _turns.next_seq(turn_key)
+    # turn_count дорастает в close_entry до общего числа запросов в ходе.
 
     # Показываем запрос сразу: генерация идёт десятки секунд, и всё это время
     # его не было видно в логгере вовсе.
@@ -236,6 +255,8 @@ async def forward(request: Request) -> Any:
             status_code=502,
             content={"error": "bad_gateway", "detail": f"upstream unreachable: {detail}"},
         )
+    finally:
+        _bump_turn_count(record)
 
     ttfb_ms = round((time.perf_counter() - start) * 1000, 1)
     content_encoding = upstream.headers.get("content-encoding", "")
@@ -295,6 +316,7 @@ async def forward(request: Request) -> Any:
             patch["model"] = _peek_model(body_text) or record.get("model")
 
             bus.close_entry(record, patch)
+            _bump_turn_count(record)
 
     return StreamingResponse(
         streamer(),
