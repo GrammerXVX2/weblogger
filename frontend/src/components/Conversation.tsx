@@ -382,7 +382,9 @@ export function Conversation({
 
   // Что показывать в блоке «Ассистент»: собранный текст стрима → разобранные
   // блоки → сырой body (последний — только когда ответ вообще не разобрался).
-  // JSON-обёртка в прочитке не показывается никогда при наличии извлечённого текста.
+  // JSON-обёртка в прочитке не показывается никогда, если тело удалось
+  // разобрать: thinking-only ответы уходят в блок «Размышления».
+  const bodyWasParsed = parsed !== null;
   let answer: ReactNode;
   if (assembled) answer = <ProseBlock text={assembled} />;
   else if (parsedText)
@@ -398,8 +400,8 @@ export function Conversation({
         ))}
       </>
     );
-  else if (parsedThinking && !raw)
-    answer = <div className="text-[12.5px] text-muted">текстового ответа нет — только размышления (выше)</div>;
+  else if (bodyWasParsed && parsedThinking)
+    answer = <div className="text-[12.5px] text-muted">текстового ответа нет — модель закончила на размышлениях (см. выше)</div>;
   else if (raw) answer = <MonoBlock text={raw} />;
   else if (e.in_flight) answer = <IndeterminateBar />;
   else answer = <div className="text-[12px] text-faint">Тело ответа пустое</div>;

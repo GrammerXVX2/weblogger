@@ -57,6 +57,32 @@ def _metrics_from_obj(obj: dict[str, Any]) -> dict[str, Any]:
         if secs and secs > 0:
             metrics["tokens_per_sec"] = round(eval_count / secs, 1)
 
+    # Собранный текст ответа для Conversation-вкладки (не-стримовые ответы).
+    # Anthropic: content = список блоков (text/thinking/tool_use); OpenAI:
+    # choices[0].message.content; Ollama: message.content / response.
+    pieces: list[str] = []
+    content = obj.get("content")
+    if isinstance(content, str) and content:
+        pieces.append(content)
+    elif isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str):
+                pieces.append(b["text"])
+    choices = obj.get("choices")
+    if isinstance(choices, list) and choices:
+        msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+        if isinstance(msg, dict) and isinstance(msg.get("content"), str) and msg["content"]:
+            pieces.append(msg["content"])
+    msg = obj.get("message")
+    if isinstance(msg, dict) and isinstance(msg.get("content"), str) and msg["content"]:
+        pieces.append(msg["content"])
+    if isinstance(obj.get("response"), str) and obj["response"]:
+        pieces.append(obj["response"])
+
+    assembled = "\n".join(p for p in pieces if p).strip()
+    if assembled:
+        metrics["assembled_text"] = assembled
+
     return metrics
 
 
