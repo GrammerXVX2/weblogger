@@ -8,38 +8,37 @@ export default {
         mono: ["JetBrains Mono", "ui-monospace", "monospace"],
       },
       colors: {
-        ink: {
-          950: "#07080c",
-          900: "#0a0b10",
-          850: "#0e1016",
-          800: "#12141c",
-          700: "#1a1d27",
+        // Background layers — lighter = more surface. NEVER pure white/black text.
+        bg: {
+          base: "#0b0d11",
+          raised: "#11141a",
+          overlay: "#161a22",
+          inset: "#0d1015",
         },
-        accent: { DEFAULT: "#7c5cff", soft: "#9d82ff", glow: "#a78bff" },
-        cyan2: "#22d3ee",
-        ok: "#34d399",
-        info: "#38bdf8",
-        warn: "#fbbf24",
-        err: "#f87171",
-      },
-      boxShadow: {
-        glow: "0 8px 40px -8px rgba(124,92,255,.55)",
-        card: "0 1px 0 0 rgba(255,255,255,.04) inset, 0 18px 40px -24px rgba(0,0,0,.8)",
-      },
-      backgroundImage: {
-        "brand-grad": "linear-gradient(135deg,#7c5cff,#22d3ee)",
+        border: {
+          subtle: "#1d222c",
+          DEFAULT: "#262c38",
+          strong: "#343c4c",
+        },
+        text: {
+          primary: "#dfe3ea",
+          secondary: "#9aa3b2",
+          muted: "#6b7280",
+          faint: "#4b5563",
+        },
+        ok: "#4ade80", // 2xx
+        warn: "#fbbf24", // 4xx
+        err: "#f87171", // 5xx / error field
+        info: "#38bdf8", // 3xx, streaming indicator
+        accent: "#818cf8", // selection, active tab underline, focus ring — the ONLY decorative hue
       },
       keyframes: {
-        slidein: {
-          "0%": { opacity: "0", transform: "translateY(-10px) scale(.99)" },
-          "100%": { opacity: "1", transform: "none" },
-        },
-        flash: { "0%": { opacity: ".7" }, "100%": { opacity: "0" } },
-        shimmer: { "100%": { transform: "translateX(100%)" } },
+        rowIn: { from: { opacity: "0" } },
+        spin90: { to: { transform: "rotate(90deg)" } },
       },
       animation: {
-        slidein: "slidein .4s cubic-bezier(.2,.8,.2,1)",
-        flash: "flash 1.1s ease-out forwards",
+        rowIn: "rowIn .15s ease-out",
+        spin90: "spin90 .2s ease-out",
       },
     },
   },

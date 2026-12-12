@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
-import { motion, AnimatePresence } from "framer-motion";
 import { ArrowUp, Inbox } from "lucide-react";
 import { useStore } from "../store";
 import { matchesEntry } from "../lib/format";
@@ -38,19 +37,16 @@ export function RequestFeed() {
       </div>
 
       <div className="relative min-h-0 flex-1">
-        <AnimatePresence>
-          {paused && pending.length > 0 && (
-            <motion.button
-              initial={{ y: -16, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              exit={{ y: -16, opacity: 0 }}
-              onClick={flushPending}
-              className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-brand-grad px-4 py-1.5 text-xs font-semibold text-white shadow-glow"
-            >
-              <ArrowUp size={13} /> {pending.length} новых
-            </motion.button>
-          )}
-        </AnimatePresence>
+        {paused && pending.length > 0 && (
+          // TODO(v2-row-agent): animate-rowIn (спецификация §3) — сейчас появится
+          // вместе с переработкой строк/шапки ленты; framer-motion удалён (§1).
+          <button
+            onClick={flushPending}
+            className="panel absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-1.5 px-4 py-1 text-xs font-semibold text-text-primary"
+          >
+            <ArrowUp size={13} /> {pending.length} новых
+          </button>
+        )}
 
         {list.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center text-sm text-white/35">
