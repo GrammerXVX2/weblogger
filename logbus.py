@@ -148,6 +148,53 @@ class LogBus:
     def snapshot(self) -> list[dict[str, Any]]:
         return list(self._buffer)
 
+    def snapshot_slice(
+        self, limit: int, before_id: int | None = None
+    ) -> tuple[list[dict[str, Any]], bool, int | None]:
+        """Хвост буфера постранично: (записи, есть ли ещё, старейший выданный id).
+
+        Записи идут от старых к новым, как в snapshot(). Страница — это первые
+        ``limit`` записей с ``id < before_id``, считая от конца очереди (без
+        before_id — просто последние): id растут монотонно, поэтому достаточно
+        одного прохода с хвоста, без сортировки.
+        """
+        limit = max(0, int(limit))
+        picked: list[dict[str, Any]] = []
+        has_more = False
+        if limit > 0:
+            for entry in reversed(self._buffer):
+                if before_id is not None and entry.get("id", 0) >= before_id:
+                    continue
+                if len(picked) >= limit:
+                    # Полная страница набрана и за ней есть ещё: курсор
+                    # (старейший выданный id) страницу листает дальше.
+                    has_more = True
+                    break
+                picked.append(entry)
+        picked.reverse()
+        oldest_id = picked[0]["id"] if picked else None
+        return picked, has_more, oldest_id
+
+    def find_entry(self, entry_id: int) -> dict[str, Any] | None:
+        """Запись с точным id — целиком, с телами: лента едет компактной, а
+        тела деталей подгружаются по одному запросу на запись."""
+        for entry in reversed(self._buffer):
+            if entry.get("id") == entry_id:
+                return entry
+        return None
+
+    def last_seen_by_model(self, scan: int = 200) -> dict[str, float]:
+        """Модель → время последнего запроса среди ``scan`` свежих записей."""
+        out: dict[str, float] = {}
+        for entry in reversed(list(self._buffer)[-scan:]):
+            model = entry.get("model")
+            if not isinstance(model, str) or not model or model in out:
+                continue
+            ts = entry.get("ts")
+            if isinstance(ts, (int, float)):
+                out[model] = float(ts)
+        return out
+
     def clear(self) -> None:
         self._buffer.clear()
         self._pending.clear()
