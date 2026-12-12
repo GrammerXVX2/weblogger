@@ -59,13 +59,13 @@ function IconCopyBtn({ text }: { text: string }) {
   );
 }
 
-const LABEL = "text-[10px] font-semibold uppercase tracking-wide text-faint";
+const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-muted";
 
 /** Проза: реплика человека или ответ ассистента (Inter 12.5px). */
 function ProseBlock({ text }: { text: string }) {
   return (
     <div className="group relative">
-      <div className="whitespace-pre-wrap break-words font-sans text-[12.5px] leading-[1.5] text-primary">
+      <div className="whitespace-pre-wrap break-words font-sans text-[14px] leading-[1.6] text-primary">
         {text}
       </div>
       <IconCopyBtn text={text} />
@@ -77,7 +77,7 @@ function ProseBlock({ text }: { text: string }) {
 function MonoBlock({ text }: { text: string }) {
   return (
     <div className="group relative">
-      <pre className="m-0 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-bg-inset p-3 font-mono text-[12px] leading-[1.4] text-secondary">
+      <pre className="m-0 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border-subtle bg-bg-inset p-3.5 font-mono text-[13px] leading-[1.5] text-secondary">
         {text}
       </pre>
       <IconCopyBtn text={text} />
@@ -371,17 +371,26 @@ export function Conversation({
   const assembled = m.assembled_text;
   const parsedText = parsed?.text ?? "";
   const parsedTools = parsed?.tools ?? [];
+  // Размышления из тела (thinking-блоки) объединяются с метрикой объёма —
+  // они уходят в отдельный свёрнутый блок, а не в «Ассистент».
+  const parsedThinking = parsed?.thinking ?? "";
+  const thinkingChars = Math.max(m.thinking_chars ?? 0, parsedThinking.length);
+  const hasToolOnly =
+    !assembled && !parsedText && parsedTools.length > 0;
   const raw = e.response_body ?? "";
   const promptMedia = useMemo(() => uniqueMedia(e.media).filter((x) => x.in_prompt), [e.media]);
 
   // Что показывать в блоке «Ассистент»: собранный текст стрима → разобранные
-  // блоки → сырой body. Пока стрим не дал ни символа — полоса ожидания.
+  // блоки → сырой body (последний — только когда ответ вообще не разобрался).
+  // JSON-обёртка в прочитке не показывается никогда при наличии извлечённого текста.
   let answer: ReactNode;
   if (assembled) answer = <ProseBlock text={assembled} />;
-  else if (parsedText || parsedTools.length)
+  else if (parsedText)
+    answer = <ProseBlock text={parsedText} />;
+  else if (hasToolOnly)
     answer = (
       <>
-        {parsedText && <ProseBlock text={parsedText} />}
+        <div className="text-[12.5px] text-muted">ответ — вызов инструмента:</div>
         {parsedTools.map((t, i) => (
           <div key={i} className="truncate font-mono text-[12px] leading-[1.6] text-secondary" title={`${t.name}(${t.args})`}>
             tool:{t.name}({t.args})
@@ -389,6 +398,8 @@ export function Conversation({
         ))}
       </>
     );
+  else if (parsedThinking && !raw)
+    answer = <div className="text-[12.5px] text-muted">текстового ответа нет — только размышления (выше)</div>;
   else if (raw) answer = <MonoBlock text={raw} />;
   else if (e.in_flight) answer = <IndeterminateBar />;
   else answer = <div className="text-[12px] text-faint">Тело ответа пустое</div>;
@@ -445,7 +456,7 @@ export function Conversation({
             </div>
           </div>
 
-          <Thinking chars={m.thinking_chars ?? 0} text={parsed?.thinking ?? ""} />
+          <Thinking chars={thinkingChars} text={parsedThinking} />
 
           <div>
             <div className={LABEL}>Ассистент</div>

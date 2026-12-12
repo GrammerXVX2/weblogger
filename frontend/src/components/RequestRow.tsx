@@ -92,7 +92,7 @@ function RowInner({ e, selected, onClick, turn, expanded, childSelected }: Props
     <div
       onClick={onClick}
       className={clsx(
-        "relative grid h-10 cursor-pointer grid-cols-[4px_72px_90px_minmax(0,140px)_auto_minmax(0,1fr)_auto_56px_64px] items-center gap-2 border-b border-border-subtle pr-3 transition-colors animate-rowIn",
+        "relative grid h-12 cursor-pointer grid-cols-[5px_88px_120px_minmax(0,180px)_auto_minmax(0,1fr)_auto_72px_72px] items-center gap-3 border-b border-border-subtle pr-4 transition-colors animate-rowIn",
         sel ? "bg-accent/10" : childSelected ? "bg-accent/5" : "hover:bg-bg-raised",
       )}
     >
@@ -107,14 +107,14 @@ function RowInner({ e, selected, onClick, turn, expanded, childSelected }: Props
       />
       {sel && <span className="absolute inset-y-0 left-[4px] w-[2px] bg-accent" />}
 
-      <span className={clsx("truncate font-mono text-[12px] tabular-nums", base)}>
+      <span className={clsx("truncate font-mono text-[14px] tabular-nums", base)}>
         {fmtClock(e.ts)}
       </span>
 
       <UserChip e={e} />
 
       {/* Модель — просто моно-текст без плашки (§3.4). */}
-      <span className={clsx("truncate font-mono text-[11px]", base)} title={e.model ?? undefined}>
+      <span className={clsx("truncate font-mono text-[12.5px]", base)} title={e.model ?? undefined}>
         {e.model || ""}
       </span>
 
@@ -144,7 +144,7 @@ function RowInner({ e, selected, onClick, turn, expanded, childSelected }: Props
       </span>
 
       {/* Реплика (первая строка user_prompt) / путь / синтетический шаг. */}
-      <span className="min-w-0 truncate text-[13px] text-text-primary" title={firstLine || e.path}>
+      <span className="min-w-0 truncate text-[14px] text-text-primary" title={firstLine || e.path}>
         {firstLine ? (
           firstLine
         ) : synthetic ? (
@@ -161,11 +161,11 @@ function RowInner({ e, selected, onClick, turn, expanded, childSelected }: Props
         )}
       </span>
 
-      <span className={clsx("truncate text-right font-mono text-[12px] tabular-nums", base)}>
+      <span className={clsx("truncate text-right font-mono text-[14px] tabular-nums", base)}>
         {hasTok ? `${fmtTok(inTok)}→${fmtTok(outTok)}` : ""}
       </span>
 
-      <span className={clsx("text-right font-mono text-[12px] tabular-nums", base)}>
+      <span className={clsx("text-right font-mono text-[14px] tabular-nums", base)}>
         {pulse ? "—" : turn ? fmtDurLong(turn.durationMs) : fmtDur(e.duration_ms)}
       </span>
 

@@ -155,7 +155,7 @@ export function RequestFeed() {
           <Virtuoso
             data={items}
             className="h-full"
-            defaultItemHeight={40}
+            defaultItemHeight={48}
             itemContent={(_, item) => {
               const t = item.turn;
               const info: TurnInfo = {

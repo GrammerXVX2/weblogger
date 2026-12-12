@@ -16,7 +16,7 @@ export type DetailTab = "conversation" | "raw" | "metrics";
 
 /** Границы ширины панели деталей (§5); разделитель в App ограничен ими же. */
 const DETAIL_WIDTH_MIN = 320;
-const DETAIL_WIDTH_MAX = 720;
+const DETAIL_WIDTH_MAX = 880;
 /** Диапазон слайдера троттлинга (§6): 0 — вливать сразу. */
 const THROTTLE_MIN = 0;
 const THROTTLE_MAX = 3000;
@@ -63,7 +63,7 @@ export const useLocalSettings = create<LocalSettingsState>()(
       model: null,
       paused: false,
       throttleMs: 400,
-      detailWidth: 480,
+      detailWidth: 560,
       expandedTurns: [],
       detailTab: "conversation",
 

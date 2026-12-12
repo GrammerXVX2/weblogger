@@ -9,7 +9,7 @@ import { groupTurns } from "./lib/turns";
 import { matchesEntry } from "./lib/format";
 
 const WINDOW_S = 60;
-const DETAIL_WIDTH_DEFAULT = 480;
+const DETAIL_WIDTH_DEFAULT = 560;
 
 export default function App() {
   useLogStream();
