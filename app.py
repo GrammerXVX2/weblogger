@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import re
+import time
 import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -38,6 +39,14 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 INDEX_HTML = WEB_DIR / "index.html"
 ASSETS_DIR = WEB_DIR / "assets"
 DASH = settings.dashboard_path
+
+# ─── Пагинация ленты ────────────────────────────────────────────────────────
+# Лента отдаётся компактной (без тел): суммарный вес буфера доходит до сотен
+# мегабайт, и тащить его при каждой загрузке дашборда нельзя. Тела конкретной
+# записи подгружаются отдельно — GET {DASH}/api/entries/{id}.
+LOGS_DEFAULT_LIMIT = 50
+LOGS_MAX_LIMIT = 500
+_BODY_FIELDS = ("request_body", "response_body")
 
 
 @asynccontextmanager
@@ -120,20 +129,159 @@ async def set_config(request: Request) -> JSONResponse:
     return JSONResponse(bus.config())
 
 
-async def get_logs(_: Request) -> JSONResponse:
+def _compact(entry: dict[str, Any]) -> dict[str, Any]:
+    """Копия записи без тел запроса и ответа.
+
+    Размеры (``request_bytes``/``response_bytes``) и флаги обрезки остаются —
+    по ним видно объём трафика и то, что полное тело не влезло в лимит
+    захвата. Метрики, вложения и прочее не трогаются.
+    """
+    out = {k: v for k, v in entry.items() if k not in _BODY_FIELDS}
+    return out
+
+
+def _buffer_bytes_snapshot() -> int:
+    """Оценка суммарного веса буфера по сохранённым размерам тел."""
+    total = 0
+    for entry in bus.snapshot():
+        total += int(entry.get("request_bytes") or 0)
+        total += int(entry.get("response_bytes") or 0)
+    return total
+
+
+def _parse_bool(raw: str | None) -> bool | None:
+    if raw is None:
+        return None
+    if raw in ("1", "true", "True", "yes"):
+        return True
+    if raw in ("0", "false", "False", "no"):
+        return False
+    return None
+
+
+async def get_logs(request: Request) -> JSONResponse:
+    params = request.query_params
+    has_params = any(k in params for k in ("limit", "before_id", "compact"))
+
+    if not has_params:
+        # Совместимость со старыми клиентами (запрос вовсе без параметров):
+        # лёгкий буфер отдаётся как прежде — целиком, с телами. Тяжёлый (сумма
+        # тел доходит до сотен мегабайт) молча превращается в компактную
+        # страницу — иначе каждая загрузка дашборда тащит его целиком.
+        if _buffer_bytes_snapshot() < 2_000_000:
+            entries = bus.snapshot()
+            oldest = entries[0]["id"] if entries else None
+            return JSONResponse(
+                {
+                    "entries": entries,
+                    "config": bus.config(),
+                    "stats": bus.stats(),
+                    "load": load_probe.snapshot(),
+                    "cursor": {"oldest_id": oldest, "has_more": False},
+                }
+            )
+        entries, has_more, oldest_id = bus.snapshot_slice(LOGS_DEFAULT_LIMIT)
+        return JSONResponse(
+            {
+                "entries": [_compact(e) for e in entries],
+                "config": bus.config(),
+                "stats": bus.stats(),
+                "load": load_probe.snapshot(),
+                "cursor": {"oldest_id": oldest_id, "has_more": has_more},
+            }
+        )
+
+    limit = LOGS_DEFAULT_LIMIT
+    limit_raw = params.get("limit")
+    if limit_raw not in (None, ""):
+        try:
+            limit = int(limit_raw)
+        except ValueError:
+            limit = LOGS_DEFAULT_LIMIT
+        limit = max(1, min(LOGS_MAX_LIMIT, limit))
+    before_raw = params.get("before_id")
+    before_id: int | None = None
+    if before_raw not in (None, ""):
+        try:
+            before_id = int(before_raw)
+        except ValueError:
+            before_id = None
+    compact = _parse_bool(params.get("compact"))
+    if compact is None:
+        compact = True
+
+    entries, has_more, oldest_id = bus.snapshot_slice(limit, before_id)
+    if compact:
+        entries = [_compact(e) for e in entries]
     return JSONResponse(
         {
-            "entries": bus.snapshot(),
+            "entries": entries,
             "config": bus.config(),
             "stats": bus.stats(),
             "load": load_probe.snapshot(),
+            "cursor": {"oldest_id": oldest_id, "has_more": has_more},
         }
     )
+
+
+async def get_entry(request: Request) -> JSONResponse:
+    """Одна запись целиком, с телами: компактная лента подгружает их лениво."""
+    try:
+        entry_id = int(request.path_params.get("entry_id", ""))
+    except (TypeError, ValueError):
+        return JSONResponse({"error": "not_found", "detail": "bad id"}, status_code=404)
+    entry = bus.find_entry(entry_id)
+    if entry is None:
+        return JSONResponse({"error": "not_found", "detail": "запись вытеснена из буфера"}, status_code=404)
+    return JSONResponse(entry)
 
 
 async def get_load(_: Request) -> JSONResponse:
     """Текущая очередь движков модели (опрос GET /get_load)."""
     return JSONResponse({"load": load_probe.snapshot()})
+
+
+# ─── Список моделей ─────────────────────────────────────────────────────────
+# Отдаётся списком с самого прокси (OpenAI-совместимый /v1/models). Кэш на 30
+# секунд: дашбордов бывает несколько, и дёргать прокси на каждую перерисовку
+# незачем. Прокси недоступен — показываем последнее известное с пометкой
+# stale и текстом ошибки; пустой список — если не было никогда.
+MODELS_CACHE_TTL_SECONDS = 30.0
+_models_cache: dict[str, Any] = {"ts": 0.0, "data": [], "error": None}
+
+
+async def get_models() -> JSONResponse:
+    now = time.time()
+    cached = _models_cache
+    if now - cached["ts"] >= MODELS_CACHE_TTL_SECONDS:
+        data, error = [], None
+        try:
+            resp = await proxy.get_client().get(f"{settings.upstream_base_url}/v1/models")
+            resp.raise_for_status()
+            payload = resp.json()
+            items = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(items, list):
+                data = [item for item in items if isinstance(item, dict)]
+            else:
+                error = "unexpected /v1/models response shape"
+        except Exception as exc:  # недоступен прокси, кривой JSON, что угодно
+            error = str(exc) or exc.__class__.__name__
+        if error is None:
+            cached["data"] = data
+        # При неудаче данные не трогаем: остаётся последнее известное.
+        cached["error"] = error
+        cached["ts"] = now
+    data, error = cached["data"], cached["error"]
+    last_seen = bus.last_seen_by_model()
+    out = []
+    for item in data:
+        entry = dict(item)
+        entry["live"] = True
+        seen = last_seen.get(str(entry.get("id", "")))
+        if seen is not None:
+            entry["last_seen_ts"] = seen
+        out.append(entry)
+    return JSONResponse({"data": out, "fetched_at": now, "stale": error is not None, "error": error})
 
 
 async def clear_logs(_: Request) -> JSONResponse:
@@ -146,10 +294,15 @@ async def ws_logger(websocket: WebSocket) -> None:
     await websocket.accept()
     queue = bus.subscribe()
     try:
+        init_entries, has_more, _oldest = bus.snapshot_slice(LOGS_DEFAULT_LIMIT)
         await websocket.send_json(
             {
                 "type": "init",
-                "entries": bus.snapshot(),
+                # Компактный хвост вместо полного снимка: тела при открытии
+                # дашборда ни к чему, досматривается через /api/logs?before_id=.
+                "entries": [_compact(e) for e in init_entries],
+                "has_more": has_more,
+                "cursor": {"oldest_id": _oldest, "has_more": has_more},
                 "config": bus.config(),
                 "stats": bus.stats(),
                 "load": load_probe.snapshot(),
@@ -299,6 +452,8 @@ app.add_api_route(f"{DASH}/healthz", healthz, methods=["GET"], include_in_schema
 app.add_api_route(f"{DASH}/api/config", get_config, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/config", set_config, methods=["POST"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/logs", get_logs, methods=["GET"], include_in_schema=False)
+app.add_api_route(f"{DASH}/api/entries/{{entry_id}}", get_entry, methods=["GET"], include_in_schema=False)
+app.add_api_route(f"{DASH}/api/models", get_models, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/load", get_load, methods=["GET"], include_in_schema=False)
 app.add_api_route(f"{DASH}/api/clear", clear_logs, methods=["POST"], include_in_schema=False)
 app.add_api_route(
