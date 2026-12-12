@@ -21,10 +21,10 @@ export function apiUrl(suffix: string): string {
   return dashboardBase() + suffix;
 }
 
-/** Connects to the live stream, dispatches into the store, exposes sendConfig. */
+/** Подключение к живому потоку (design-v2 §6): только приём. Клиент серверу
+ *  ничего о настройках не сообщает — глобальной синхронизации больше нет. */
 export function useLogStream() {
   const wsRef = useRef<WebSocket | null>(null);
-  const sendRef = useRef<(cfg: { flush_interval_ms: number }) => void>(() => {});
 
   useEffect(() => {
     let closedByUs = false;
@@ -74,13 +74,6 @@ export function useLogStream() {
       };
     };
 
-    sendRef.current = (cfg) => {
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "set_config", ...cfg }));
-      }
-    };
-
     connect();
     return () => {
       closedByUs = true;
@@ -88,6 +81,4 @@ export function useLogStream() {
       wsRef.current?.close();
     };
   }, []);
-
-  return { sendConfig: (ms: number) => sendRef.current({ flush_interval_ms: ms }) };
 }

@@ -11,7 +11,7 @@ import { useStore } from "./store";
 const WINDOW_S = 60;
 
 export default function App() {
-  const { sendConfig } = useLogStream();
+  useLogStream();
   const [rpm, setRpm] = useState(0);
   const [buckets, setBuckets] = useState<number[]>(() => new Array(WINDOW_S).fill(0));
   const select = useStore((s) => s.select);
@@ -56,7 +56,7 @@ export default function App() {
       <Header rpm={rpm} />
       <StatsBar rpm={rpm} buckets={buckets} />
       <EngineLoadBar />
-      <Toolbar sendConfig={sendConfig} />
+      <Toolbar />
       <main className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]">
         <RequestFeed />
         <DetailPanel />

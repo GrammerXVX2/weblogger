@@ -8,7 +8,8 @@ import { uniqueMedia } from "./MediaGallery";
 interface Props {
   e: LogEntry;
   selected: boolean;
-  recent: boolean;
+  /** Устарел (design-v2 §3): появление строки теперь чисто на CSS. */
+  recent?: boolean;
   onClick: () => void;
   /** Сколько обращений к модели стоил ход (реплика + шаги цикла). */
   calls?: number;
@@ -17,7 +18,7 @@ interface Props {
   evalTokens?: number;
 }
 
-function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalTokens }: Props) {
+function RowInner({ e, selected, onClick, calls = 1, promptTokens, evalTokens }: Props) {
   const sc = statusColor(e.status);
   const inTok = promptTokens ?? e.metrics?.prompt_tokens;
   const outTok = evalTokens ?? e.metrics?.eval_tokens;
@@ -125,10 +126,6 @@ function RowInner({ e, selected, recent, onClick, calls = 1, promptTokens, evalT
           {e.in_flight ? "" : fmtDur(e.duration_ms)}
         </span>
       </div>
-
-      {recent && (
-        <span className="pointer-events-none absolute inset-0 animate-flash bg-gradient-to-r from-accent/20 to-transparent" />
-      )}
     </div>
   );
 }
