@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { TopBar } from "./components/TopBar";
+import { StatsBar } from "./components/StatsBar";
 import { RequestFeed } from "./components/RequestFeed";
 import { DetailPanel } from "./components/DetailPanel";
 import { useLogStream } from "./ws";
@@ -47,6 +48,26 @@ export default function App() {
     const id = window.setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
+
+  // Ведра активности для графика: 24 × 5с скользящее окно последних 2 минут.
+  const buckets = useMemo(() => {
+    const st = useStore.getState();
+    const times = st.model
+      ? st.entries.filter((e) => e.model === st.model).map((e) => e.ts)
+      : st.rateTimes;
+    const now = Date.now() / 1000;
+    const N = 24;
+    const W = 5;
+    const out = new Array<number>(N).fill(0);
+    for (const t of times) {
+      const age = now - t;
+      if (age < 0 || age > N * W) continue;
+      const idx = N - 1 - Math.floor(age / W);
+      out[idx] += 1;
+    }
+    return out;
+    // rpm в зависимостях: пересчитывать ведра раз в секунду, тик обновляет состояние.
+  }, [rpm]);
 
   // Клавиатура (§3): Esc — снять выделение, ↑/↓ — по видимым записям, Enter — открыть.
   useEffect(() => {
@@ -101,6 +122,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden">
       <TopBar rpm={rpm} />
+      <StatsBar buckets={buckets} />
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col [&>*]:min-h-0 [&>*]:flex-1">
           <RequestFeed />
