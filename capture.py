@@ -1,6 +1,6 @@
 """Извлечение смысла из тел запросов и потоковых ответов.
 
-Три задачи, которые не решает простое сохранение тела:
+Четыре задачи, которые не решает простое сохранение тела:
 
 1. **Запрос человека без обвязки агента.** ZCode шлёт весь разговор целиком:
    системный промпт, определения инструментов, всю историю и результаты
@@ -8,18 +8,29 @@
    по полному телу, до обрезки для показа: полезное часто оказывается за
    границей 64 КБ (наблюдались запросы по 166 КБ).
 
-2. **Цикл инструментов.** Один ход человека разворачивается в несколько
-   запросов к модели. Продолжение цикла узнаётся по последнему сообщению: в
-   Anthropic-формате оно от роли `user`, но состоит из блоков `tool_result`,
-   а не текста. Это позволяет склеивать цикл, не требуя заголовков.
+2. **Чистота реплики.** Даже в сообщении роли `user` бывает нечеловеческое:
+   блоки `<system-reminder>...</system-reminder>` (напоминания агента самому
+   себе), оглавление окружения вида `# Environment ...` перед вопросом,
+   целиком такие сообщения приходят от сабагентов и системных уведомлений.
+   Они вычищаются до обрезки для показа; если после чистки ничего не
+   осталось, запрос помечается ``synthetic`` — это шум агента, а не реплика.
 
-3. **Метрики потока.** Токены приходят в последнем событии SSE, а тело для
+3. **Цикл инструментов и сабагенты.** Один ход человека разворачивается в
+   несколько запросов к модели, а часть запросов порождается сабагентами и
+   уведомлениями. Продолжение цикла узнаётся по последнему сообщению: в
+   Anthropic-формате оно от роли `user`, но состоит из блоков `tool_result`,
+   а не текста. Шумовые запросы наследуют ход последней реплики человека от
+   того же клиента — иначе сабагенты рассыпаются на отдельные строки.
+
+4. **Метрики потока.** Токены приходят в последнем событии SSE, а тело для
    показа обрезано — поэтому поток разбирается на лету, по мере прохождения
    чанков, а не постфактум из усечённого буфера.
 """
 from __future__ import annotations
 
 import json
+import re
+import time
 from typing import Any
 
 # Сколько символов запроса человека держать в записи.
@@ -27,6 +38,25 @@ _PROMPT_CAP = 4000
 
 # Тело ещё не разобрано — parse_request разберёт его сам.
 _UNPARSED: Any = object()
+
+# Блок-напоминание агента самому себе: <system-reminder>…</system-reminder>,
+# в том числе с тегом в несколько строк и любым регистром. Нежадно, с
+# переводами строк внутри.
+_SYSTEM_REMINDER_RE = re.compile(
+    r"<system-reminder>.*?</system-reminder>", re.DOTALL | re.IGNORECASE
+)
+
+# Оглавление окружения, которым ZCode открывает реплику: строка, начинающаяся
+# с `# Environment`, до первой пустой строки (или до конца текста). Вычищается,
+# только если после неё остаётся человеческий текст — иначе это всё, что было
+# в сообщении, и сообщение целиком не человеческое.
+_ENVIRONMENT_BLOCK_RE = re.compile(
+    r"^[ \t]*#[ \t]*Environment\b.*?(?=\n\s*\n|\s*\Z)", re.DOTALL | re.IGNORECASE
+)
+
+# Сколько времени шумовой запрос (сабагент, уведомление) наследует ход
+# последней реплики человека от того же клиента.
+_TURN_INHERIT_SECONDS = 30 * 60
 
 
 def _text_from_content(content: Any) -> str:
@@ -59,6 +89,66 @@ def _is_tool_turn(message: Any) -> bool:
     # Достаточно наличия tool_result: текстовых блоков рядом обычно нет,
     # а если есть — это всё равно продолжение цикла, а не новый ход.
     return "tool_result" in kinds
+
+
+def _strip_agent_noise(text: str) -> str:
+    """Вычистить служебную обвязку из текста реплики.
+
+    Убирается:
+    - блоки `<system-reminder>…</system-reminder>` в любом месте текста —
+      напоминания, которыми агент сопровождает и свои вопросы, и чистый шум;
+    - оглавление окружения `# Environment …` в начале текста — но только если
+      после него что-то осталось: когда это единственное содержимое, текст
+      не человеческий, и это решает extract_human_prompt, а не чистильщик.
+    """
+    cleaned = _SYSTEM_REMINDER_RE.sub("", text)
+    cleaned = _ENVIRONMENT_BLOCK_RE.sub("", cleaned, count=1)
+    return cleaned.strip()
+
+
+def _human_text_from_message(message: Any) -> str | None:
+    """Текст сообщения после чистки, либо None, если человеческого нет."""
+    text = _text_from_content(message.get("content") if isinstance(message, dict) else None)
+    cleaned = _strip_agent_noise(text)
+    return cleaned or None
+
+
+def extract_human_prompt(body: Any) -> str | None:
+    """Чистая реплика человека из разобранного тела запроса.
+
+    Пригодно для показа: без системных напоминаний и оглавления окружения,
+    обрезано до _PROMPT_CAP. Возвращает None, если человеческой реплики в
+    теле нет — запрос порождён агентом (шаг цикла инструментов, сабагент,
+    системное уведомление), и в ленте он должен значиться шумом, а не
+    фальшивым вопросом.
+
+    Смотрится последнее сообщение запроса: ZCode пересылает всю историю, и
+    реплика из середины истории — не то, что человек спрашивает сейчас.
+    Ход, в котором история кончается результатом инструмента или
+    напоминанием, — это шаг цикла или сабагент, а не новый вопрос.
+    """
+    if not isinstance(body, dict):
+        return None
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        # Ollama /api/embed и /api/generate: осмысленный текст лежит плоско,
+        # обвязки агента в нём обычно нет, но чистка не повредит.
+        for field in ("prompt", "input", "text"):
+            val = body.get(field)
+            if isinstance(val, str) and val.strip():
+                cleaned = _strip_agent_noise(val)
+                if cleaned:
+                    return cleaned[:_PROMPT_CAP]
+        return None
+    if not messages:
+        return None
+    # Реплика этого запроса — его последнее сообщение, если оно от человека:
+    # роль user, не tool_result и после чистки остался человеческий текст.
+    last = messages[-1]
+    if not isinstance(last, dict) or last.get("role") != "user" or _is_tool_turn(last):
+        return None
+    text = _human_text_from_message(last)
+    return text[:_PROMPT_CAP] if text else None
 
 
 def _zcode_session_id(body: dict[str, Any]) -> str | None:
@@ -95,9 +185,13 @@ def parse_request(raw: bytes, headers: Any = None, body: Any = _UNPARSED) -> dic
     - body: уже разобранный JSON, если он есть — большие тела не разбираются дважды.
 
     Выходные данные:
-    - Словарь с полями user_prompt, session_id, turn_id, is_tool_step,
-      messages_count, tools_count, tool_results_count, system_chars.
-      Пустой словарь, если тело не разобралось.
+    - Словарь с полями user_prompt, synthetic, session_id, turn_id,
+      is_tool_step, messages_count, tools_count, tool_results_count,
+      system_chars. Пустой словарь, если тело не разобралось.
+    - user_prompt — чистая реплика человека (extract_human_prompt); None,
+      если человеческой реплики нет.
+    - synthetic — True, если запрос порождён агентом: шаг цикла инструментов,
+      сабагент или уведомление без человеческого текста.
     """
     out: dict[str, Any] = {}
 
@@ -129,11 +223,9 @@ def parse_request(raw: bytes, headers: Any = None, body: Any = _UNPARSED) -> dic
     messages = body.get("messages")
     if not isinstance(messages, list):
         # Ollama /api/embed и /api/generate: осмысленный текст лежит плоско.
-        for field in ("prompt", "input", "text"):
-            val = body.get(field)
-            if isinstance(val, str) and val.strip():
-                out["user_prompt"] = val[:_PROMPT_CAP]
-                break
+        prompt = extract_human_prompt(body)
+        if prompt:
+            out["user_prompt"] = prompt
         return out
 
     tools = body.get("tools")
@@ -157,17 +249,14 @@ def parse_request(raw: bytes, headers: Any = None, body: Any = _UNPARSED) -> dic
     last = messages[-1] if messages else None
     out["is_tool_step"] = _is_tool_turn(last)
 
-    # Реплика человека — последнее сообщение роли user с текстом, не
-    # являющееся результатом инструмента. Идём с конца: свежая реплика важнее.
-    for m in reversed(messages):
-        if not isinstance(m, dict) or m.get("role") != "user":
-            continue
-        if _is_tool_turn(m):
-            continue
-        text = _text_from_content(m.get("content"))
-        if text.strip():
-            out["user_prompt"] = text.strip()[:_PROMPT_CAP]
-            break
+    # Реплика человека — то, что осталось после чистки служебной обвязки.
+    prompt = extract_human_prompt(body)
+    if prompt:
+        out["user_prompt"] = prompt
+    else:
+        # Человеческого текста нет: шаг цикла, сабагент или уведомление.
+        # В ленте это шум, а не фальшивый вопрос.
+        out["synthetic"] = True
 
     return out
 
@@ -340,12 +429,21 @@ class StreamAccumulator:
 
 
 class TurnTracker:
-    """Присваивает запросам номер хода, склеивая цикл инструментов.
+    """Присваивает запросам номер хода: реплика + цикл инструментов + сабагенты.
 
-    Один ход человека разворачивается в несколько запросов к модели: первый
-    несёт его реплику, последующие — результаты вызванных инструментов. Здесь
-    им выдаётся общий `turn_key`, чтобы в ленте это была одна строка, а не
-    десяток одинаковых.
+    Один ход человека разворачивается в много запросов к модели: первый несёт
+    его реплику, дальше идут шаги цикла с результатами инструментов, а между
+    ними — запросы от сабагентов и системных уведомлений, в которых
+    человеческой реплики нет. Всем им выдаётся общий `turn_key`, чтобы в
+    ленте это была одна строка, а не десяток разных.
+
+    Правила:
+    - запрос с явным turn_id от клиента — свой ход по этому id;
+    - реплика человека (есть чистый текст, не synthetic) открывает новый ход;
+    - шаг цикла инструментов (is_tool_step) продолжает текущий ход сессии;
+    - шумовой запрос (synthetic) наследует ход последней реплики того же
+      клиента (client_ip + key_id) за последние 30 минут; если наследовать
+      не у кого — получает собственный ключ с префиксом "auto-".
 
     Ключ считается на сервере, а не в интерфейсе, чтобы буфер и живая лента
     группировались одинаково, а перезагрузка страницы ничего не меняла.
@@ -353,26 +451,93 @@ class TurnTracker:
 
     def __init__(self, max_sessions: int = 500) -> None:
         self._turn_no: dict[str, int] = {}
+        # Последняя реплика человека по клиенту: (client_ip, key_id) →
+        # {"key": turn_key, "ts": time.time()}.
+        self._last_human: dict[tuple[str, str], dict[str, Any]] = {}
+        # Счётчик запросов внутри хода: turn_key → сколько уже было.
+        self._seqs: dict[str, int] = {}
         self._max = max_sessions
 
-    def assign(self, info: dict[str, Any], fallback: str) -> tuple[str, bool]:
+    @staticmethod
+    def _client_of(info: dict[str, Any], fallback: str) -> tuple[str, str]:
+        return (str(info.get("client_ip") or fallback), str(info.get("key_id") or ""))
+
+    def _next_key(self, session: str) -> tuple[str, bool]:
+        if len(self._turn_no) >= self._max:
+            self._turn_no.clear()
+        self._turn_no[session] = self._turn_no.get(session, 0) + 1
+        return f"{session}#{self._turn_no[session]}", True
+
+    def _remember_human(
+        self, client: tuple[str, str], key: str, now: float | None = None
+    ) -> None:
+        if len(self._last_human) >= self._max:
+            # Выцеживаем протухшие записи, вместо того чтобы чистить всё.
+            cutoff = (now if now is not None else time.time()) - _TURN_INHERIT_SECONDS
+            stale = [c for c, v in self._last_human.items() if v["ts"] < cutoff]
+            for c in stale:
+                del self._last_human[c]
+            if len(self._last_human) >= self._max:
+                self._last_human.clear()
+        self._last_human[client] = {"key": key, "ts": now if now is not None else time.time()}
+
+    def assign(
+        self,
+        info: dict[str, Any],
+        fallback: str,
+        now: float | None = None,
+    ) -> tuple[str, bool]:
         """Вернуть (turn_key, начался ли новый ход).
 
         Параметры:
-        - info: результат parse_request.
+        - info: результат parse_request (+ client_ip, key_id при наличии).
         - fallback: чем заменить session_id, если ZCode его не прислал
           (обычно адрес клиента) — иначе все безымянные слиплись бы в один ход.
+        - now: подменяемое время (для тестов).
         """
         # Явный идентификатор хода от клиента важнее любых догадок.
         explicit = info.get("turn_id")
         if explicit:
-            return f"t:{explicit}", True
+            key = f"t:{explicit}"
+            # Реплика и шаги цикла с одним turn_id — тоже ход человека.
+            self._remember_human(self._client_of(info, fallback), key, now)
+            return key, True
 
+        client = self._client_of(info, fallback)
         session = str(info.get("session_id") or fallback)
+        synthetic = bool(info.get("synthetic"))
         is_step = bool(info.get("is_tool_step"))
-        if not is_step or session not in self._turn_no:
+
+        # Шум агента — сабагент, уведомление, чистый tool_result без реплики:
+        # наследуем ход последней реплики этого клиента, пока она свежая.
+        if synthetic or not info.get("user_prompt"):
+            recent = self._last_human.get(client)
+            if recent and (now if now is not None else time.time()) - recent["ts"] <= _TURN_INHERIT_SECONDS:
+                return recent["key"], False
+            # Наследовать нечего — свой ход, помеченный как автоматический.
             if len(self._turn_no) >= self._max:
                 self._turn_no.clear()
             self._turn_no[session] = self._turn_no.get(session, 0) + 1
-            return f"{session}#{self._turn_no[session]}", True
-        return f"{session}#{self._turn_no[session]}", False
+            return f"auto-{session}#{self._turn_no[session]}", True
+
+        if not is_step or session not in self._turn_no:
+            key, started = self._next_key(session)
+            self._remember_human(client, key, now)
+            return key, started
+
+        key = f"{session}#{self._turn_no[session]}"
+        self._remember_human(client, key, now)
+        return key, False
+
+    def next_seq(self, turn_key: str) -> int:
+        """Порядковый номер запроса внутри хода: 0 у реплики человека."""
+        seq = self._seqs.get(turn_key, 0)
+        self._seqs[turn_key] = seq + 1
+        if len(self._seqs) > self._max:
+            self._seqs.clear()
+            self._seqs[turn_key] = seq + 1
+        return seq
+
+    def count(self, turn_key: str) -> int:
+        """Сколько запросов этого хода уже открыто — размер хода «сейчас»."""
+        return self._seqs.get(turn_key, 0)
