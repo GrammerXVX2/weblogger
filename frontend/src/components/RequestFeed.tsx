@@ -58,8 +58,8 @@ export function RequestFeed() {
     () =>
       turns.map((t) => ({
         turn: t,
-        steps: expandedTurns.has(t.key) ? t.steps : [],
-        expanded: expandedTurns.has(t.key),
+        steps: expandedTurns.includes(t.key) ? t.steps : [],
+        expanded: expandedTurns.includes(t.key),
       })),
     [turns, expandedTurns],
   );

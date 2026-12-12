@@ -216,7 +216,10 @@ function ModelDropdown() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(apiUrl("/v1/models"));
+      // Богатый эндпоинт WebLogger (кэш 30с + last_seen_ts); фолбэк — прокси
+      // /v1/models (OpenAI-формат), если сервис ещё без бэкенд-апгрейда.
+      let res = await fetch(apiUrl("/api/models"));
+      if (!res.ok) res = await fetch(apiUrl("/v1/models"));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload: unknown = await res.json();
       const items =
