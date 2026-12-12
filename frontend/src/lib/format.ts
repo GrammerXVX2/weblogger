@@ -15,6 +15,24 @@ export const fmtDur = (ms?: number | null): string => {
   return ms >= 1000 ? (ms / 1000).toFixed(2) + "s" : Math.round(ms) + "ms";
 };
 
+/** Длинная длительность свёрнутого хода (§4): «1м12с» для ≥60s, иначе fmtDur. */
+export const fmtDurLong = (ms?: number | null): string => {
+  if (ms == null) return "—";
+  const total = Math.round(ms / 1000);
+  if (total < 60) return fmtDur(ms);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}м${String(s).padStart(2, "0")}с`;
+};
+
+/** Токены (§3): <1000 как есть, ≥1000 — «12.4k», пропущенная сторона — «—». */
+export const fmtTok = (n?: number | null): string => {
+  if (n == null) return "—";
+  if (n < 1000) return String(n);
+  const k = n / 1000;
+  return (k >= 100 ? String(Math.round(k)) : k.toFixed(1)) + "k";
+};
+
 export const fmtBytes = (b?: number | null): string => {
   if (b == null) return "—";
   if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB";

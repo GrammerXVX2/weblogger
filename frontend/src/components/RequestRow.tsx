@@ -1,133 +1,289 @@
 import { memo } from "react";
 import clsx from "clsx";
-import { Paperclip } from "lucide-react";
+import { ChevronRight, EyeOff, Paperclip } from "lucide-react";
 import type { LogEntry } from "../types";
-import { fmtDur, fmtTime, methodColor, statusColor } from "../lib/format";
+import { fmtClock, fmtDur, fmtDurLong, fmtTok } from "../lib/format";
 import { uniqueMedia } from "./MediaGallery";
+
+/**
+ * Строка ленты (design-v2 §3): ровно 40px, сетка
+ * [рейка 4px][время 72px][юзер 90px][модель 140px][бейдж хода][реплика 1fr]
+ * [токены][длительность 56px][флаги 64px].
+ *
+ * Та же компонента рисует и свёрнутый ход (§4): если передан `turn`, в колонке
+ * бейджа появляются шеврон и «⧉ N req», а токены/длительность/рейка берутся из
+ * агрегатов хода вместо ведущей записи. Метод здесь не показывается — он
+ * остался только в шапке деталей (§5).
+ */
+
+type RailKind = "ok" | "warn" | "err" | "info";
+
+const RAIL_CLS: Record<RailKind, string> = {
+  ok: "bg-ok",
+  warn: "bg-warn",
+  err: "bg-err",
+  info: "bg-info",
+};
+
+const STATUS_TXT: Record<RailKind, string> = {
+  ok: "text-ok",
+  warn: "text-warn",
+  err: "text-err",
+  info: "text-info",
+};
+
+function railKind(status?: number): RailKind {
+  if (status == null) return "info";
+  if (status >= 500) return "err";
+  if (status >= 400) return "warn";
+  if (status >= 300) return "info";
+  if (status >= 200) return "ok";
+  return "info";
+}
+
+/** Агрегаты свёрнутого хода; собирает RequestFeed из Turn (§4). */
+export interface TurnInfo {
+  /** Обращений к модели: реплика + шаги цикла. */
+  calls: number;
+  /** Шаги со статусом ≥400. */
+  errors: number;
+  /** Худший статус шагов (worstStatus из lib/turns). */
+  status?: number;
+  /** Хотя бы один шаг в полёте: рейка пульсирует, длительность «—». */
+  inFlight?: boolean;
+  promptTokens: number;
+  evalTokens: number;
+  durationMs?: number;
+}
 
 interface Props {
   e: LogEntry;
-  selected: boolean;
-  /** Устарел (design-v2 §3): появление строки теперь чисто на CSS. */
-  recent?: boolean;
-  onClick: () => void;
-  /** Сколько обращений к модели стоил ход (реплика + шаги цикла). */
-  calls?: number;
-  /** Суммарные токены хода, а не одного обращения. */
-  promptTokens?: number;
-  evalTokens?: number;
+  selected?: boolean;
+  onClick?: () => void;
+  /** Задан → строка играет роль свёрнутого хода: шеврон, бейдж, агрегаты. */
+  turn?: TurnInfo;
+  /** Ход развёрнут (шеврон повернут; имеет смысл только вместе с turn). */
+  expanded?: boolean;
+  /** Выбран дочерний шаг — родитель подсвечен слабее (bg-accent/5, §4). */
+  childSelected?: boolean;
 }
 
-function RowInner({ e, selected, onClick, calls = 1, promptTokens, evalTokens }: Props) {
-  const sc = statusColor(e.status);
-  const inTok = promptTokens ?? e.metrics?.prompt_tokens;
-  const outTok = evalTokens ?? e.metrics?.eval_tokens;
-  // Вход и выход раздельно: суммарная цифра ничего не говорит о том, что
-  // именно раздувает расход — контекст или ответ.
-  const tok = inTok != null || outTok != null ? `${inTok ?? "—"} → ${outTok ?? "—"} tok` : "";
-  // Реплика человека вместо пути: путь у всех запросов ZCode одинаковый.
-  // У приватного ключа содержимого нет — показываем путь и метку.
-  const title = e.user_prompt?.trim() || e.path;
+function RowInner({ e, selected, onClick, turn, expanded, childSelected }: Props) {
+  const sel = !!selected;
+  const base = sel ? "text-text-primary" : "text-text-secondary";
+  const kind = railKind(turn ? turn.status : e.status);
+  const pulse = !!(e.in_flight || turn?.inFlight);
   const media = uniqueMedia(e.media);
+  const calls = turn?.calls ?? 1;
+  const grouped = !!turn && calls > 1;
+
+  // Реплика человека — всегда первый абзац user_prompt: бэкенд уже вырезал
+  // системный промпт и определения инструментов; request_body сюда не
+  // подставляется никогда (§3.6).
+  const firstLine = e.user_prompt?.trim().split("\n", 1)[0] ?? "";
+  // Синтетический шаг цикла: новый бэкенд ставит флаг synthetic, в старых
+  // логах ориентируемся на is_tool_step без реплики.
+  const synthetic = e.synthetic || (!e.user_prompt && !!e.is_tool_step);
+  const inTok = turn ? turn.promptTokens : e.metrics?.prompt_tokens;
+  const outTok = turn ? turn.evalTokens : e.metrics?.eval_tokens;
+  const hasTok = inTok != null || outTok != null;
 
   return (
     <div
       onClick={onClick}
       className={clsx(
-        "group relative grid cursor-pointer grid-cols-[3px_56px_1fr_auto] items-center gap-3 border-b border-white/[0.045] py-2.5 pr-3.5 transition-colors",
-        selected ? "bg-gradient-to-r from-accent/[0.16] to-transparent" : "hover:bg-white/[0.03]",
+        "relative grid h-10 cursor-pointer grid-cols-[4px_72px_90px_minmax(0,140px)_auto_minmax(0,1fr)_auto_56px_64px] items-center gap-2 border-b border-border-subtle pr-3 transition-colors animate-rowIn",
+        sel ? "bg-accent/10" : childSelected ? "bg-accent/5" : "hover:bg-bg-raised",
       )}
     >
-      <span className="h-8 self-center rounded-r" style={{ background: sc, width: 3 }} />
-      <span className="text-center font-mono text-[11px] font-bold" style={{ color: methodColor(e.method) }}>
-        {e.method}
+      {/* Рейка статуса на всю высоту; у выбранной строки удваивается до 6px
+          (2px accent-вставка перед ней, §3). */}
+      <span
+        className={clsx(
+          "relative z-[1] h-full w-[4px]",
+          RAIL_CLS[kind],
+          pulse && "animate-pulse",
+        )}
+      />
+      {sel && <span className="absolute inset-y-0 left-[4px] w-[2px] bg-accent" />}
+
+      <span className={clsx("truncate font-mono text-[12px] tabular-nums", base)}>
+        {fmtClock(e.ts)}
       </span>
 
-      <div className="min-w-0">
-        <div
-          className={clsx(
-            "truncate text-[13px]",
-            e.user_prompt ? "text-white/90" : "font-mono text-white/70",
-          )}
-          title={title}
-        >
-          {title}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-white/35">
-          {e.user_name ? (
+      <UserChip e={e} />
+
+      {/* Модель — просто моно-текст без плашки (§3.4). */}
+      <span className={clsx("truncate font-mono text-[11px]", base)} title={e.model ?? undefined}>
+        {e.model || ""}
+      </span>
+
+      {/* Шеврон + бейдж хода — только у сгруппированных строк (§4). */}
+      <span className="flex min-w-0 items-center gap-1">
+        {grouped && (
+          <>
+            <ChevronRight
+              size={12}
+              className={clsx("shrink-0 text-text-muted", expanded && "rotate-90 animate-spin90")}
+            />
             <span
-              className="font-semibold text-white/80"
-              // Опознание по адресу — догадка: ключа в запросе не было.
+              className={clsx(
+                "shrink-0 whitespace-nowrap rounded border bg-bg-overlay px-1.5 font-mono text-[11px] leading-[18px] text-text-secondary",
+                turn!.errors > 0 ? "border-err/50" : "border-border",
+              )}
               title={
-                e.identity_source === "ip"
-                  ? `${e.client_ip} — опознан по адресу, ключа в запросе не было`
-                  : `${e.client_ip} · ключ ${e.key_id ?? ""}`
+                turn!.errors > 0
+                  ? `${turn!.errors} из ${calls} с ошибками`
+                  : "Обращений к модели в этом ходе"
               }
             >
-              {e.user_name}
-              {e.identity_source === "ip" && <span className="text-white/35"> ~</span>}
+              ⧉ {calls} req
             </span>
-          ) : (
-            <span className="font-mono text-white/55">{e.client_ip}</span>
-          )}
-          {e.model && (
-            <span className="rounded-md border border-accent/25 bg-accent/[0.14] px-1.5 py-px text-[10px] font-semibold text-accent-glow">
-              {e.model}
-            </span>
-          )}
-          {e.stream && (
-            <span className="rounded-md border border-cyan2/30 bg-cyan2/[0.14] px-1.5 py-px text-[10px] font-semibold text-cyan2">
-              stream
-            </span>
-          )}
-          {calls > 1 && (
-            <span
-              className="rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/70"
-              title="Обращений к модели в этом ходе, включая цикл инструментов"
-            >
-              ×{calls}
-            </span>
-          )}
-          {e.private && (
-            <span
-              className="rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/60"
-              title="Приватный ключ: содержимое запроса и ответа не сохраняется"
-            >
-              скрыто
-            </span>
-          )}
-          {media.length > 0 && (
-            <span
-              className="flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-white/70"
-              title={"Вложения: " + media.map((m) => m.name || m.mime || m.kind).join(", ")}
-            >
-              <Paperclip size={10} />
-              {media.length}
-            </span>
-          )}
-          {e.user_prompt && <span className="font-mono text-white/25">{e.path}</span>}
-          <span>{fmtTime(e.ts)}</span>
-          {tok && <span>· {tok}</span>}
-        </div>
-      </div>
+          </>
+        )}
+      </span>
 
-      <div className="flex flex-col items-end gap-1">
-        {e.in_flight ? (
-          <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-cyan2">
-            <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-cyan2" />
-            идёт
-          </span>
+      {/* Реплика (первая строка user_prompt) / путь / синтетический шаг. */}
+      <span className="min-w-0 truncate text-[13px] text-text-primary" title={firstLine || e.path}>
+        {firstLine ? (
+          firstLine
+        ) : synthetic ? (
+          <span className="text-text-muted">⟳ tool loop step</span>
         ) : (
-          <span className="font-mono text-[12px] font-bold" style={{ color: sc }}>
-            {e.status ?? "—"}
+          <span
+            className={clsx(
+              "font-mono text-[12px]",
+              e.private ? "text-text-muted" : "text-text-secondary",
+            )}
+          >
+            {e.path}
           </span>
         )}
-        <span className="font-mono text-[11px] text-white/35">
-          {e.in_flight ? "" : fmtDur(e.duration_ms)}
-        </span>
-      </div>
+      </span>
+
+      <span className={clsx("truncate text-right font-mono text-[12px] tabular-nums", base)}>
+        {hasTok ? `${fmtTok(inTok)}→${fmtTok(outTok)}` : ""}
+      </span>
+
+      <span className={clsx("text-right font-mono text-[12px] tabular-nums", base)}>
+        {pulse ? "—" : turn ? fmtDurLong(turn.durationMs) : fmtDur(e.duration_ms)}
+      </span>
+
+      {/* Флаги: «···» в полёте (§3), ≈ стрим, вложения, приватность. */}
+      <span className="flex items-center justify-end gap-2 overflow-hidden">
+        {pulse && !e.stream && (
+          <span className="shrink-0 font-mono text-[11px] text-info">···</span>
+        )}
+        {e.stream && (
+          <span className="shrink-0 font-mono text-[11px] text-info" title="stream">
+            ≈
+          </span>
+        )}
+        {media.length > 0 && (
+          <span
+            className={clsx("flex shrink-0 items-center gap-0.5 font-mono text-[11px]", base)}
+            title={"Вложения: " + media.map((m) => m.name || m.mime || m.kind).join(", ")}
+          >
+            <Paperclip size={11} />
+            {media.length}
+          </span>
+        )}
+        {e.private && (
+          <span
+            className="shrink-0 text-text-muted"
+            title="Приватный ключ: содержимое запроса и ответа не сохраняется"
+          >
+            <EyeOff size={11} />
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** Плашка пользователя: имя ключа (или адрес), «~» при опознании по IP (§3.3). */
+function UserChip({ e }: { e: LogEntry }) {
+  const byIp = e.identity_source === "ip";
+  const name = e.user_name || e.client_ip;
+  if (!name) return <span />;
+  return (
+    <span
+      className="flex min-w-0 items-center"
+      title={
+        byIp
+          ? `${e.client_ip} — опознан по адресу`
+          : e.user_name
+            ? `${e.client_ip}${e.key_id ? " · ключ " + e.key_id : ""}`
+            : undefined
+      }
+    >
+      <span className="max-w-full truncate rounded border border-border bg-bg-overlay px-1.5 text-[11px] font-medium leading-[18px] text-text-primary">
+        {name}
+        {byIp && <span className="text-text-muted"> ~</span>}
+      </span>
+    </span>
+  );
+}
+
+interface ChildProps {
+  e: LogEntry;
+  /** Подпись шага: toolNameFor / «финальный ответ» / «шаг N» (§4). */
+  label: string;
+  selected?: boolean;
+  onClick?: () => void;
+}
+
+/** Дочерний шаг развёрнутого хода: 28px, pl-10, без юзера и модели (§4). */
+function ChildRowInner({ e, label, selected, onClick }: ChildProps) {
+  const kind = railKind(e.status);
+  return (
+    <div
+      onClick={onClick}
+      className={clsx(
+        "relative grid h-7 cursor-pointer grid-cols-[2px_72px_minmax(0,1fr)_36px_auto_56px_20px] items-center gap-2 border-b border-border-subtle pl-10 pr-3 transition-colors animate-rowIn",
+        selected ? "bg-accent/10" : "hover:bg-bg-raised",
+      )}
+    >
+      <span
+        className={clsx(
+          "relative z-[1] h-full w-[2px]",
+          RAIL_CLS[kind],
+          e.in_flight && "animate-pulse",
+        )}
+      />
+      {selected && <span className="absolute inset-y-0 left-[2px] w-[2px] bg-accent" />}
+
+      <span className="truncate font-mono text-[11px] tabular-nums text-text-secondary">
+        {fmtClock(e.ts)}
+      </span>
+
+      <span className="truncate font-mono text-[12px] text-text-primary" title={label}>
+        {label}
+      </span>
+
+      <span
+        className={clsx(
+          "text-right font-mono text-[11px] tabular-nums",
+          e.in_flight ? "text-info" : STATUS_TXT[kind],
+        )}
+      >
+        {e.in_flight ? "···" : (e.status ?? "—")}
+      </span>
+
+      <span className="truncate text-right font-mono text-[11px] tabular-nums text-text-secondary">
+        {e.metrics?.prompt_tokens != null || e.metrics?.eval_tokens != null
+          ? `${fmtTok(e.metrics?.prompt_tokens)}→${fmtTok(e.metrics?.eval_tokens)}`
+          : ""}
+      </span>
+
+      <span className="text-right font-mono text-[11px] tabular-nums text-text-secondary">
+        {e.in_flight ? "—" : fmtDur(e.duration_ms)}
+      </span>
+
+      <span className="text-right font-mono text-[11px] text-info">{e.stream ? "≈" : ""}</span>
     </div>
   );
 }
 
 export const RequestRow = memo(RowInner);
+export const ChildRow = memo(ChildRowInner);

@@ -53,3 +53,57 @@ export function groupTurns(entries: LogEntry[]): Turn[] {
 export function turnCalls(t: Turn): number {
   return 1 + t.steps.length;
 }
+
+/**
+ * Худший статус хода для цветной рейки свёрнутой строки (§4):
+ * 5xx > 4xx > «в полёте» (info) > 2xx.
+ */
+export function worstStatus(t: Turn): number | undefined {
+  const entries = [t.lead, ...t.steps];
+  const present = entries.filter((e) => e.status != null).map((e) => e.status!);
+  // Часть шагов ещё не завершилась (статуса нет): рейка должна показывать
+  // «живой» info-цвет, если только среди завершённых уже нет ошибки.
+  if (present.length < entries.length && present.every((s) => s < 400)) return 300;
+  if (!present.length) return undefined;
+  return Math.max(...present);
+}
+
+/**
+ * Подпись шага цикла в развёрнутом ходе (§4): имя нового инструмента — первое
+ * tools[*].function.name, которого не было в списке ведущего запроса.
+ * Финальный шаг (инструментов больше не вызывают) — «финальный ответ»,
+ * иначе — «шаг N».
+ */
+export function toolNameFor(step: LogEntry, lead: LogEntry, index: number): string {
+  const known = new Set(toolNames(extractRequest(lead)));
+  const fresh = toolNames(extractRequest(step)).find((n) => !known.has(n));
+  if (fresh) return `tool:${fresh}`;
+
+  // Новый инструмент не объявлен. Если в теле нет tool_calls и не пришло
+  // результатов инструментов — модель отвечает текстом: это финал хода.
+  const body = extractRequest(step) as { tool_calls?: unknown } | null;
+  const hasToolCalls = body != null && typeof body === "object" && "tool_calls" in body;
+  if (!hasToolCalls && !step.tool_results_count) return "финальный ответ";
+  return `шаг ${index + 1}`;
+}
+
+/** request_body может отсутствовать (приватный ключ, вытеснен из буфера). */
+function extractRequest(e: LogEntry): unknown {
+  if (!e.request_body) return null;
+  try {
+    return JSON.parse(e.request_body);
+  } catch {
+    return null;
+  }
+}
+
+function toolNames(body: unknown): string[] {
+  const tools = (body as { tools?: Array<{ function?: { name?: string } }> } | null)?.tools;
+  if (!Array.isArray(tools)) return [];
+  const out: string[] = [];
+  for (const t of tools) {
+    const n = t?.function?.name;
+    if (typeof n === "string" && n) out.push(n);
+  }
+  return out;
+}
