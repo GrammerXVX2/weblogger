@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
 import { MousePointerClick, Copy, Check, Download, AlertTriangle, Paperclip } from "lucide-react";
 import { useStore } from "../store";
 import type { LogEntry } from "../types";
@@ -454,25 +453,19 @@ export function DetailPanel() {
             ))}
           </div>
 
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={active + ":" + e.id}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-            >
-              <Body
-                e={e}
-                tab={active}
-                onlyPrompt={onlyPrompt}
-                setOnlyPrompt={setOnlyPrompt}
-                steps={steps}
-                onPick={select}
-                goMedia={() => setTab("media")}
-              />
-            </motion.div>
-          </AnimatePresence>
+          {/* TODO(v2-detail-agent): анимация смены вкладки удалена вместе с
+              framer-motion (§1) — контент перерисовывается мгновенно. */}
+          <div key={active + ":" + e.id}>
+            <Body
+              e={e}
+              tab={active}
+              onlyPrompt={onlyPrompt}
+              setOnlyPrompt={setOnlyPrompt}
+              steps={steps}
+              onPick={select}
+              goMedia={() => setTab("media")}
+            />
+          </div>
         </div>
       )}
     </section>
